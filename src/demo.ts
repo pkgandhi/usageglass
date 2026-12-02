@@ -1,0 +1,80 @@
+import type { Store } from "./store.js";
+
+/** Deterministic PRNG so demo screenshots are reproducible for a given day. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const PROJECTS = ["api-server", "web-app", "infra", "docs-site", "ml-pipeline"];
+const TOOLS: { id: string; weight: number; models: [string, number][] }[] = [
+  { id: "claude", weight: 0.55, models: [["claude-opus-5-5", 0.7], ["claude-sonnet-5-5", 0.25], ["claude-haiku-5-5", 0.05]] },
+  { id: "codex", weight: 0.33, models: [["gpt-6.1-sol", 0.7], ["gpt-6-luna", 0.3]] },
+  { id: "gemini", weight: 0.12, models: [["gemini-2.5-pro", 1]] },
+];
+
+function pick<T>(rand: () => number, items: [T, number][]): T {
+  let r = rand() * items.reduce((s, [, w]) => s + w, 0);
+  for (const [v, w] of items) if ((r -= w) <= 0) return v;
+  return items[items.length - 1]![0];
+}
+
+/** Fills the store with ~30 days of plausible, entirely synthetic usage. */
+export function loadDemo(store: Store, now = Date.now()): void {
+  const day0 = new Date(now);
+  day0.setHours(0, 0, 0, 0);
+  const rand = mulberry32(Math.floor(day0.getTime() / 864e5));
+  let sessionNo = 0;
+
+  for (let back = 29; back >= 0; back--) {
+    const day = new Date(day0);
+    day.setDate(day.getDate() - back);
+    const weekend = day.getDay() === 0 || day.getDay() === 6;
+    const sessions = weekend ? Math.floor(rand() * 2) : 2 + Math.floor(rand() * 4);
+    for (let s = 0; s < sessions; s++) {
+      const hour = pick(rand, [[9, 2], [10, 3], [11, 3], [13, 2], [14, 3], [15, 3], [16, 2], [17, 1], [21, 1], [22, 1]]);
+      let t = day.getTime() + hour * 36e5 + Math.floor(rand() * 50) * 6e4;
+      if (t > now) continue;
+      const tool = pick(rand, TOOLS.map((x) => [x, x.weight] as [typeof x, number]));
+      const model = pick(rand, tool.models);
+      const project = PROJECTS[Math.floor(rand() * PROJECTS.length)]!;
+      const session = `demo-${++sessionNo}`;
+      let context = 12_000 + Math.floor(rand() * 8_000);
+      const turns = 5 + Math.floor(rand() * 35);
+      for (let i = 0; i < turns && t <= now; i++) {
+        const fresh = 300 + Math.floor(rand() * 4_000);
+        const out = 80 + Math.floor(rand() ** 2 * 6_000);
+        const think = Math.floor(out * rand() * 0.5);
+        const first = i === 0;
+        store.emit(tool.id, {
+          key: `${session}:${i}`,
+          t,
+          model,
+          project,
+          session,
+          inp: tool.id === "claude" ? 3 : first ? context : fresh,
+          cw5: 0,
+          cw1: tool.id === "claude" ? (first ? context : fresh + out) : 0,
+          cr: first ? 0 : context,
+          out,
+          think,
+          sub: tool.id === "claude" && rand() < 0.08,
+        });
+        context += fresh + out;
+        t += (20 + Math.floor(rand() * 160)) * 1000;
+      }
+    }
+  }
+  store.noteLimits("codex", now - 4 * 6e4, {
+    plan_type: "plus",
+    primary: { used_percent: 42, window_minutes: 300, resets_at: Math.floor((now + 2.2 * 36e5) / 1000) },
+    secondary: { used_percent: 18, window_minutes: 10080, resets_at: Math.floor((now + 3.4 * 864e5) / 1000) },
+  });
+  store.commit();
+}

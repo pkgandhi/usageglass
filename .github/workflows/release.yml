@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Tag matches package.json version
+        run: |
+          v=$(node -p "require('./package.json').version")
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME does not match package.json version $v"; exit 1; }
+      - run: npm ci
+      - run: npm test
+
+  npm:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  binaries:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { target: bun-darwin-arm64, name: usageglass-macos-arm64, exe: usageglass }
+          - { target: bun-darwin-x64, name: usageglass-macos-x64, exe: usageglass }
+          - { target: bun-linux-x64, name: usageglass-linux-x64, exe: usageglass }
+          - { target: bun-linux-arm64, name: usageglass-linux-arm64, exe: usageglass }
+          - { target: bun-windows-x64, name: usageglass-windows-x64, exe: usageglass.exe }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: npm ci
+      - run: npm run build # generates src/generated/assets.ts (embedded dashboard)
+      - run: bun build src/cli.ts --compile --minify --target=${{ matrix.target }} --outfile out/${{ matrix.exe }}
+      - name: Archive
+        run: |
+          cp LICENSE README.md out/
+          cd out
+          if [ "${{ matrix.exe }}" = "usageglass.exe" ]; then zip -q ../${{ matrix.name }}.zip *; else tar -czf ../${{ matrix.name }}.tar.gz *; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ matrix.name }}.*
+
+  github-release:
+    needs: [npm, binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create release with binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist && sha256sum usageglass-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" usageglass-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

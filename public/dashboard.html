@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>usageglass</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f6f6f4; --surface: #ffffff; --border: #e6e5e0; --grid: #efeee9;
+  --text: #191919; --text-2: #5f5e5a; --text-3: #8d8c87;
+  --accent: #257de0; --warn: #b26b00; --warn-bg: #fff4e0;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --other: #a5a49f;
+  --seq: #257de0; --live: #008a17;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --bg: #121212; --surface: #1b1b1b; --border: #2c2c2a; --grid: #262624;
+    --text: #efefef; --text-2: #a9a8a3; --text-3: #7c7b77;
+    --accent: #338ced; --warn: #e0a440; --warn-bg: #2e2412;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+    --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --other: #6d6c68;
+    --seq: #338ced; --live: #0aac23;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121212; --surface: #1b1b1b; --border: #2c2c2a; --grid: #262624;
+  --text: #efefef; --text-2: #a9a8a3; --text-3: #7c7b77;
+  --accent: #338ced; --warn: #e0a440; --warn-bg: #2e2412;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+  --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --other: #6d6c68;
+  --seq: #338ced; --live: #0aac23;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 28px 24px 48px; }
+header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+h1 { font-size: 22px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
+.sub { color: var(--text-2); font-size: 13px; margin-top: 4px; display: flex; align-items: center; gap: 8px; min-width: 0; }
+#status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header > div:first-child { min-width: 0; max-width: 100%; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--live); flex: none; animation: pulse 2s infinite; }
+.dot.off { background: var(--text-3); animation: none; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--live) 60%, transparent); } 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; }
+.seg { display: inline-flex; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 3px; }
+.seg[hidden] { display: none; }
+.seg button { border: 0; background: none; color: var(--text-2); font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--text); color: var(--surface); }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; min-width: 0; }
+.card h2 { font-size: 13px; font-weight: 600; margin: 0 0 2px; }
+.card .note { color: var(--text-3); font-size: 12px; margin: 0 0 12px; }
+.c4 { grid-column: span 4; } .c5 { grid-column: span 5; } .c7 { grid-column: span 7; }
+.c8 { grid-column: span 8; } .c12 { grid-column: span 12; }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.35fr); gap: 14px; grid-column: span 12; }
+.kpi .label { color: var(--text-2); font-size: 12px; }
+.kpi .val { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; margin: 4px 0 2px; }
+.kpi .foot, .lrow .foot { color: var(--text-3); font-size: 12px; }
+.lrow { margin-top: 8px; }
+.lrow + .lrow { margin-top: 10px; }
+.lhead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: var(--text-2); }
+.lhead b { color: var(--text); font-size: 14px; font-weight: 650; }
+.bar { height: 6px; border-radius: 3px; background: var(--grid); overflow: hidden; margin: 5px 0 4px; }
+.bar > i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.bar.warn > i { background: var(--warn); }
+.pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); margin-left: 6px; }
+.chart { position: relative; width: 100%; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.axis text { fill: var(--text-3); font-size: 11px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--text-2); margin-bottom: 10px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
+.tablewrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; font-weight: 500; color: var(--text-3); font-size: 12px; padding: 0 8px 8px 0; border-bottom: 1px solid var(--border); }
+td { padding: 7px 8px 7px 0; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+.num { text-align: right; }
+.muted { color: var(--text-3); }
+.trunc { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.mrow { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 9px 0; border-bottom: 1px solid var(--grid); }
+.mrow:last-child { border-bottom: 0; }
+.mrow .name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mrow .name b { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mrow .meta { grid-column: 1 / -1; color: var(--text-3); font-size: 12px; }
+.mrow .share { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--grid); }
+.mrow .share i { display: block; height: 100%; border-radius: 2px; }
+#tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.14); opacity: 0; transition: opacity .08s; min-width: 150px; }
+#tip .t { font-weight: 600; margin-bottom: 4px; }
+#tip .r { display: flex; justify-content: space-between; gap: 14px; color: var(--text-2); }
+#tip .r b { color: var(--text); font-weight: 550; }
+.empty { color: var(--text-3); padding: 30px 0; text-align: center; }
+footer { color: var(--text-3); font-size: 12px; margin-top: 18px; line-height: 1.6; }
+@media (max-width: 1000px) {
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpis .limits { grid-column: span 2; }
+  .c4, .c5, .c7, .c8 { grid-column: span 12; }
+}
+@media (max-width: 520px) {
+  .wrap { padding: 20px 16px 40px; }
+  .kpis { grid-template-columns: minmax(0, 1fr); }
+  .kpis .limits { grid-column: span 1; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>AI Usage</h1>
+      <div class="sub"><span class="dot off" id="dot"></span><span id="status">Connecting…</span></div>
+    </div>
+    <div class="controls">
+      <div class="seg" id="harness" role="group" aria-label="Harness" hidden></div>
+      <div class="seg" id="metric" role="group" aria-label="Measure">
+        <button data-m="usd">Spend</button><button data-m="tok">Tokens</button>
+      </div>
+      <div class="seg" id="range" role="group" aria-label="Time range">
+        <button data-r="24h">24h</button><button data-r="7d">7d</button><button data-r="30d">30d</button><button data-r="90d">90d</button><button data-r="all">All</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="kpis">
+      <div class="card kpi"><div class="label">Est. spend (API rates)</div><div class="val" id="k-spend">–</div><div class="foot" id="k-spend-f"></div></div>
+      <div class="card kpi"><div class="label">Output tokens</div><div class="val" id="k-out">–</div><div class="foot" id="k-out-f"></div></div>
+      <div class="card kpi"><div class="label">Input tokens (total prompt)</div><div class="val" id="k-in">–</div><div class="foot" id="k-in-f"></div></div>
+      <div class="card kpi"><div class="label">Requests</div><div class="val" id="k-req">–</div><div class="foot" id="k-req-f"></div></div>
+      <div class="card kpi limits"><div class="label">Limits</div><div id="limits"></div></div>
+    </div>
+
+    <div class="card c8">
+      <h2 id="time-title">Spend over time</h2><p class="note" id="time-note"></p>
+      <div class="legend" id="time-legend"></div>
+      <div class="chart" id="time-chart"></div>
+    </div>
+    <div class="card c4">
+      <h2>Models</h2><p class="note" id="models-note"></p>
+      <div id="models"></div>
+    </div>
+
+    <div class="card c8">
+      <h2>Rhythm</h2><p class="note">Requests by weekday and hour (local time)</p>
+      <div class="chart" id="heat"></div>
+    </div>
+    <div class="card c4">
+      <h2>Token mix</h2><p class="note">Where your tokens, and the money, go</p>
+      <div id="mix"></div>
+    </div>
+
+    <div class="card c12">
+      <h2>5-hour windows</h2><p class="note" id="blocks-note"></p>
+      <div class="chart" id="blocks"></div>
+    </div>
+
+    <div class="card c5">
+      <h2>Projects</h2><p class="note">By working directory</p>
+      <div class="tablewrap" id="projects"></div>
+    </div>
+    <div class="card c7">
+      <h2>Recent requests</h2><p class="note">Latest 15 model responses</p>
+      <div class="tablewrap" id="recent"></div>
+    </div>
+  </div>
+  <footer id="foot"></footer>
+</div>
+<div id="tip"></div>
+
+<script>
+// Record layout from /api/data
+const T=0, M=1, P=2, S=3, IN=4, CW5=5, CW1=6, CR=7, OUT=8, TH=9, USD=10, SUB=11, TOOL=12, PRICED=13;
+const RANGES = { '24h': 864e5, '7d': 7*864e5, '30d': 30*864e5, '90d': 90*864e5, 'all': Infinity };
+const SLOTS = ['--s1','--s2','--s3','--s4','--s5','--s6','--s7'];
+const HOUR = 36e5, BLOCK = 5*HOUR;
+
+const saved = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+let DATA = null, VERSION = -1, lastOk = 0, modelColor = {};
+const qs = new URLSearchParams(location.search);  // ?range=30d&metric=tok&harness=codex
+let RANGE = qs.get('range') || saved('range', '7d'), HARNESS = qs.get('harness') || saved('harness', 'all'), METRIC = qs.get('metric') || saved('metric', 'usd');
+if (!(RANGE in RANGES)) RANGE = '7d';
+if (METRIC !== 'usd' && METRIC !== 'tok') METRIC = 'usd';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtTok = n => n >= 1e9 ? (n/1e9).toFixed(2)+'B' : n >= 1e6 ? (n/1e6).toFixed(1)+'M' : n >= 1e3 ? (n/1e3).toFixed(1)+'K' : String(Math.round(n));
+const fmtUSD = n => n === 0 ? '$0' : n < 0.01 ? '<$0.01' : n < 100 ? '$'+n.toFixed(2) : '$'+Math.round(n).toLocaleString();
+const fmtPct = x => (x*100).toFixed(x < 0.1 ? 1 : 0) + '%';
+const fmtDur = ms => { const m = Math.max(0, Math.round(ms/6e4)); return m >= 1440 ? `${Math.floor(m/1440)}d ${Math.floor(m%1440/60)}h` : m >= 60 ? `${Math.floor(m/60)}h ${m%60}m` : `${m}m`; };
+const ago = t => { const s = (Date.now()-t)/1000; return s < 60 ? 'just now' : s < 3600 ? Math.round(s/60)+'m ago' : s < 86400 ? Math.round(s/3600)+'h ago' : Math.round(s/86400)+'d ago'; };
+const promptTok = r => r[IN] + r[CW5] + r[CW1] + r[CR];
+const val = r => METRIC === 'usd' ? r[USD] : promptTok(r) + r[OUT];
+const fmtVal = v => METRIC === 'usd' ? fmtUSD(v) : fmtTok(v);
+const toolOf = r => DATA.tools[r[TOOL]];
+const shortModel = m => /^claude-/.test(m)
+  ? m.replace(/^claude-/, '').replace(/-(\d+)-(\d+)$/, ' $1.$2').replace(/-(\d+)$/, ' $1').replace(/^(\w)/, c => c.toUpperCase())
+  : m;
+const sum = (recs, f) => { let s = 0; for (const r of recs) s += f(r); return s; };
+
+// ---------- data loop ----------
+async function poll() {
+  try {
+    const { v } = await (await fetch('/api/version', { cache: 'no-store' })).json();
+    lastOk = Date.now();
+    if (v !== VERSION) {
+      DATA = await (await fetch('/api/data', { cache: 'no-store' })).json();
+      VERSION = DATA.version;
+      assignColors();
+      render();
+    }
+  } catch (e) { /* server down; status() shows it */ }
+  status();
+}
+function status() {
+  const ok = Date.now() - lastOk < 10000;
+  $('dot').classList.toggle('off', !ok);
+  if (!DATA) { $('status').textContent = ok ? 'Loading…' : 'Server not reachable. Is usageglass still running?'; return; }
+  const names = (DATA.demo ? 'Demo data (synthetic) · ' : '') + (DATA.tools.map(t => t.label).join(', ') || 'no logs found yet');
+  const last = DATA.records.length ? DATA.records[DATA.records.length-1][T] : 0;
+  $('status').textContent = (ok ? 'Live' : 'Disconnected') + ' · ' + names + (last ? ' · last request ' + ago(last) : '');
+}
+
+// Color follows the model, fixed by all-time token volume, so filters never repaint it.
+function assignColors() {
+  const tot = DATA.models.map(() => 0);
+  for (const r of DATA.records) tot[r[M]] += promptTok(r) + r[OUT];
+  const order = tot.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+  modelColor = {};
+  order.forEach((mi, k) => modelColor[mi] = k < SLOTS.length ? `var(${SLOTS[k]})` : 'var(--other)');
+}
+const slotOf = mi => { const k = SLOTS.findIndex(s => modelColor[mi] === `var(${s})`); return k < 0 ? 99 : k; };
+
+// ---------- render ----------
+function render() {
+  if (!DATA) return;
+  if (HARNESS !== 'all' && !DATA.tools.some(t => t.id === HARNESS)) HARNESS = 'all';
+  controls();
+  const pool = HARNESS === 'all' ? DATA.records : DATA.records.filter(r => toolOf(r).id === HARNESS);
+  const now = Date.now(), span = RANGES[RANGE];
+  const from = span === Infinity ? (pool.length ? pool[0][T] : now) : now - span;
+  const recs = pool.filter(r => r[T] >= from);
+  kpis(recs, from, now);
+  limits(now);
+  timeChart(recs, from, now);
+  models(recs);
+  heatmap(recs);
+  mix(recs);
+  blocksChart(pool, from, now);
+  projects(recs);
+  recent(pool);
+  footer();
+}
+
+function controls() {
+  const h = $('harness');
+  h.hidden = DATA.tools.length < 2;
+  h.innerHTML = [{ id: 'all', label: 'All' }, ...DATA.tools].map(t => `<button data-h="${esc(t.id)}" aria-pressed="${t.id === HARNESS}">${esc(t.label)}</button>`).join('');
+  document.querySelectorAll('#metric button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === METRIC));
+  document.querySelectorAll('#range button').forEach(b => b.setAttribute('aria-pressed', b.dataset.r === RANGE));
+}
+
+function kpis(recs, from, now) {
+  const usd = sum(recs, r => r[USD]);
+  const days = Math.max(1, (now - from) / 864e5);
+  const unpriced = recs.filter(r => !r[PRICED]).length;
+  $('k-spend').textContent = fmtUSD(usd);
+  $('k-spend-f').textContent = (RANGE === '24h' ? `${fmtUSD(usd/24)}/hour avg` : `${fmtUSD(usd/days)}/day avg`) +
+    (unpriced ? ` · ${unpriced} unpriced` : '');
+  const out = sum(recs, r => r[OUT]), th = sum(recs, r => r[TH]);
+  $('k-out').textContent = fmtTok(out);
+  $('k-out-f').textContent = th ? `${fmtTok(th)} reasoning (${fmtPct(th/Math.max(out, 1))})` : 'incl. reasoning';
+  const pin = sum(recs, promptTok), cr = sum(recs, r => r[CR]);
+  $('k-in').textContent = fmtTok(pin);
+  $('k-in-f').textContent = pin ? `${fmtPct(cr/pin)} read from cache` : 'no requests';
+  const sessions = new Set(recs.map(r => r[S])).size, sub = sum(recs, r => r[SUB]);
+  const tools = new Set(recs.map(r => r[TOOL])).size;
+  $('k-req').textContent = recs.length.toLocaleString();
+  $('k-req-f').textContent = `${sessions} session${sessions === 1 ? '' : 's'}` +
+    (tools > 1 ? ` · ${tools} tools` : '') + (sub ? ` · ${sub} by subagents` : '');
+}
+
+// Reported limits (Codex logs them) or an estimate from Claude Code's 5-hour windows.
+function limits(now) {
+  const rows = [];
+  const tools = HARNESS === 'all' ? DATA.tools : DATA.tools.filter(t => t.id === HARNESS);
+  for (const t of tools) {
+    const rl = DATA.rateLimits[t.id];
+    if (rl) {
+      const asOf = now - rl.seen > 10 * 6e4 ? ` · as of ${ago(rl.seen)}` : '';
+      for (const w of rl.windows) {
+        const reset = w.resets && w.resets <= now;
+        rows.push({
+          name: `${t.label} · ${w.label}`,
+          value: reset ? '0%' : `${Math.round(w.used)}%`,
+          frac: reset ? 0 : w.used / 100,
+          warn: !reset && w.used >= 80,
+          foot: reset ? `Reset ${ago(w.resets)}; no use logged since` : (w.resets ? `Resets in ${fmtDur(w.resets - now)}` : 'Reported by ' + t.label) + asOf,
+        });
+      }
+    } else if (t.id === 'claude') {
+      const own = DATA.records.filter(r => toolOf(r).id === 'claude');
+      const blocks = computeBlocks(own);
+      const last = blocks[blocks.length - 1];
+      const cur = last && now < last.end ? last : null;
+      const peak = blocks.filter(b => b !== cur).reduce((m, b) => Math.max(m, b.usd), 0);
+      const limit = DATA.limits.block, ref = limit || peak;
+      const spent = cur ? cur.usd : 0;
+      rows.push({
+        name: `${t.label} · 5-hour (est.)`,
+        value: fmtUSD(spent),
+        frac: ref ? Math.min(spent / ref, 1) : 0,
+        warn: !!(limit && spent / limit >= 0.8),
+        foot: !cur ? 'No active window; it starts with your next prompt'
+          : `Resets in ${fmtDur(cur.end - now)} · ` + (limit ? `${fmtPct(spent/limit)} of ${fmtUSD(limit)} budget`
+          : peak ? `${fmtPct(spent/peak)} of your busiest window` : 'first window on record'),
+      });
+      if (DATA.limits.weekly) {
+        const wk = sum(own.filter(r => r[T] >= now - 7*864e5), r => r[USD]), wl = DATA.limits.weekly;
+        rows.push({ name: `${t.label} · 7-day (est.)`, value: fmtUSD(wk), frac: Math.min(wk / wl, 1), warn: wk / wl >= 0.8, foot: `${fmtPct(wk/wl)} of ${fmtUSD(wl)} budget` });
+      }
+    }
+  }
+  $('limits').innerHTML = rows.length ? rows.map(r => `
+    <div class="lrow">
+      <div class="lhead"><span>${esc(r.name)}</span><span><b>${esc(r.value)}</b>${r.warn ? '<span class="pill">Near limit</span>' : ''}</span></div>
+      <div class="bar${r.warn ? ' warn' : ''}"><i style="width:${(r.frac * 100).toFixed(1)}%"></i></div>
+      <div class="foot">${esc(r.foot)}</div>
+    </div>`).join('') : '<div class="foot" style="margin-top:8px">No limit data for this harness.</div>';
+}
+
+function computeBlocks(recs) {
+  const out = [];
+  let b = null;
+  for (const r of recs) {
+    if (!b || r[T] >= b.end) {
+      const start = Math.floor(r[T] / HOUR) * HOUR;
+      b = { start, end: start + BLOCK, usd: 0, v: 0, n: 0, out: 0, inp: 0 };
+      out.push(b);
+    }
+    b.usd += r[USD]; b.v += val(r); b.n++; b.out += r[OUT]; b.inp += promptTok(r);
+  }
+  return out;
+}
+
+// ---------- charts ----------
+const tip = $('tip');
+function showTip(e, html) {
+  tip.innerHTML = html; tip.style.opacity = 1;
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = e.clientX + 14, y = e.clientY + 14;
+  if (x + w > innerWidth - 8) x = e.clientX - w - 14;
+  if (y + h > innerHeight - 8) y = e.clientY - h - 14;
+  tip.style.left = Math.max(8, x) + 'px'; tip.style.top = Math.max(8, y) + 'px';
+}
+const hideTip = () => { tip.style.opacity = 0; };
+
+// Round tick step (1/2/2.5/5 × 10^k) with at most 5 intervals.
+function niceScale(v) {
+  if (!(v > 0)) return { max: 1, n: 4 };
+  const p = Math.pow(10, Math.floor(Math.log10(v / 4)));
+  for (const m of [1, 2, 2.5, 5, 10, 20]) {
+    const step = m * p, n = Math.max(1, Math.ceil(v / step - 1e-9));
+    if (n <= 5) return { max: step * n, n };
+  }
+  return { max: v, n: 4 };
+}
+
+// buckets: [{label, tip, vals: [[key, value, color, name], ...]}]
+function barChart(el, buckets, { height = 220, yFmt = fmtVal, limit = null, tipExtra = () => '' } = {}) {
+  const W = Math.max(el.clientWidth, 280), H = height, padL = 52, padR = 6, padT = 8, padB = 24;
+  const totals = buckets.map(b => b.vals.reduce((s, v) => s + v[1], 0));
+  const { max: ymax, n: ticks } = niceScale(Math.max(...totals, limit || 0, 0));
+  const iw = W - padL - padR, ih = H - padT - padB;
+  const step = iw / Math.max(buckets.length, 1);
+  const bw = Math.max(2, Math.min(36, step * 0.68));
+  const y = v => padT + ih - v / ymax * ih;
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img"><g class="axis">`;
+  for (let i = 0; i <= ticks; i++) {
+    const v = ymax * i / ticks, yy = y(v);
+    s += `<line x1="${padL}" x2="${W-padR}" y1="${yy}" y2="${yy}" stroke="var(--grid)"/>`;
+    s += `<text x="${padL-8}" y="${yy+4}" text-anchor="end">${yFmt(v)}</text>`;
+  }
+  const every = Math.max(1, Math.ceil(buckets.length / Math.max(1, Math.floor(iw / 64))));
+  buckets.forEach((b, i) => { if (i % every === 0) s += `<text x="${padL + step*i + step/2}" y="${H-6}" text-anchor="middle">${esc(b.label)}</text>`; });
+  s += `</g>`;
+  buckets.forEach((b, i) => {
+    const x = padL + step * i + (step - bw) / 2, tot = totals[i];
+    if (tot > 0) {
+      const top = y(tot), base = y(0);
+      s += `<clipPath id="${el.id}-c${i}"><rect x="${x}" y="${top}" width="${bw}" height="${base - top + 6}" rx="${Math.min(4, bw/2)}"/></clipPath><g clip-path="url(#${el.id}-c${i})">`;
+      let acc = 0;
+      for (const [, v, color] of b.vals) {
+        if (v <= 0) continue;
+        const y1 = y(acc + v), y0 = y(acc);
+        const gap = acc > 0 && y0 - y1 > 3 ? 2 : 0;
+        s += `<rect x="${x}" y="${y1}" width="${bw}" height="${Math.max(y0 - y1 - gap, 0.5)}" fill="${color}"/>`;
+        acc += v;
+      }
+      s += `</g>`;
+    }
+    s += `<rect class="hit" data-i="${i}" x="${padL + step*i}" y="${padT}" width="${step}" height="${ih}" fill="transparent"/>`;
+  });
+  if (limit) s += `<line x1="${padL}" x2="${W-padR}" y1="${y(limit)}" y2="${y(limit)}" stroke="var(--warn)" stroke-dasharray="4 4" stroke-width="1.5"/><text x="${W-padR}" y="${y(limit)-6}" text-anchor="end" fill="var(--warn)" font-size="11">Budget ${yFmt(limit)}</text>`;
+  el.innerHTML = s + `</svg>`;
+  el.querySelectorAll('.hit').forEach(h => {
+    const i = +h.dataset.i, b = buckets[i];
+    h.addEventListener('mousemove', e => {
+      const rows = b.vals.filter(v => v[1] > 0).sort((a, c) => c[1] - a[1])
+        .map(([, v, color, name]) => `<div class="r"><span><i class="sw" style="background:${color};margin-right:6px;vertical-align:-1px"></i>${esc(name)}</span><b>${yFmt(v)}</b></div>`).join('');
+      const total = b.vals.length > 1 ? `<div class="r" style="margin-top:4px;border-top:1px solid var(--border);padding-top:4px"><span>Total</span><b>${yFmt(totals[i])}</b></div>` : '';
+      showTip(e, `<div class="t">${esc(b.tip || b.label)}</div>${rows || '<div class="r">No usage</div>'}${total}${tipExtra(b)}`);
+    });
+    h.addEventListener('mouseleave', hideTip);
+  });
+}
+
+function timeChart(recs, from, now) {
+  const hourly = RANGE === '24h';
+  const startOf = t => { const d = new Date(t); hourly ? d.setMinutes(0, 0, 0) : d.setHours(0, 0, 0, 0); return d.getTime(); };
+  const buckets = [], index = new Map();
+  for (let t = startOf(from); t <= now; ) {
+    const d = new Date(t);
+    index.set(t, buckets.length);
+    buckets.push({
+      by: {},
+      label: hourly ? d.toLocaleTimeString([], { hour: 'numeric' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' }),
+      tip: hourly ? d.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }),
+    });
+    if (hourly) d.setHours(d.getHours() + 1); else d.setDate(d.getDate() + 1);
+    t = d.getTime();
+  }
+  for (const r of recs) {
+    const i = index.get(startOf(r[T]));
+    if (i !== undefined) buckets[i].by[r[M]] = (buckets[i].by[r[M]] || 0) + val(r);
+  }
+  const present = [...new Set(recs.map(r => r[M]))].sort((a, b) => slotOf(a) - slotOf(b));
+  buckets.forEach(b => b.vals = present.map(mi => [mi, b.by[mi] || 0, modelColor[mi], shortModel(DATA.models[mi])]));
+  $('time-title').textContent = METRIC === 'usd' ? 'Spend over time' : 'Tokens over time';
+  $('time-note').textContent = (METRIC === 'usd' ? 'Estimated USD' : 'Prompt + output tokens') + ` per ${hourly ? 'hour' : 'day'}` +
+    (present.length > 1 ? ', stacked by model' : present.length ? ` · ${shortModel(DATA.models[present[0]])}` : '');
+  $('time-legend').innerHTML = present.length > 1 ? present.map(mi => `<span><i class="sw" style="background:${modelColor[mi]}"></i>${esc(shortModel(DATA.models[mi]))}</span>`).join('') : '';
+  if (!recs.length) { $('time-chart').innerHTML = '<div class="empty">No requests in this range</div>'; return; }
+  barChart($('time-chart'), buckets);
+}
+
+function models(recs) {
+  const by = new Map();
+  for (const r of recs) {
+    if (!by.has(r[M])) by.set(r[M], { v: 0, n: 0, inp: 0, out: 0, priced: r[PRICED], tools: new Set() });
+    const m = by.get(r[M]);
+    m.v += val(r); m.n++; m.inp += promptTok(r); m.out += r[OUT]; m.tools.add(toolOf(r).label);
+  }
+  const tot = [...by.values()].reduce((s, m) => s + m.v, 0) || 1;
+  const rows = [...by.entries()].sort((a, b) => b[1].v - a[1].v || b[1].n - a[1].n);
+  $('models-note').textContent = METRIC === 'usd' ? 'Share of estimated spend in range' : 'Share of tokens in range';
+  $('models').innerHTML = rows.length ? rows.map(([mi, m]) => `
+    <div class="mrow">
+      <div class="name"><i class="sw" style="background:${modelColor[mi]}"></i><b title="${esc(DATA.models[mi])}">${esc(shortModel(DATA.models[mi]))}</b></div>
+      <div>${METRIC === 'usd' && !m.priced ? '<span class="muted">no price</span>' : `<b>${fmtVal(m.v)}</b> <span class="muted">${fmtPct(m.v/tot)}</span>`}</div>
+      <div class="share"><i style="width:${(m.v/tot*100).toFixed(1)}%;background:${modelColor[mi]}"></i></div>
+      <div class="meta">${esc([...m.tools].join(', '))} · ${m.n.toLocaleString()} requests · ${fmtTok(m.inp)} in · ${fmtTok(m.out)} out</div>
+    </div>`).join('') : '<div class="empty">No requests in this range</div>';
+}
+
+function heatmap(recs) {
+  const el = $('heat');
+  const mk = () => Array.from({ length: 7 }, () => Array(24).fill(0));
+  const cnt = mk(), usd = mk(), tok = mk();
+  for (const r of recs) {
+    const d = new Date(r[T]), wd = (d.getDay() + 6) % 7, h = d.getHours();
+    cnt[wd][h]++; usd[wd][h] += r[USD]; tok[wd][h] += promptTok(r) + r[OUT];
+  }
+  const max = Math.max(1, ...cnt.flat());
+  const W = Math.max(el.clientWidth, 300), padL = 36, padT = 4, padB = 22;
+  const cw = (W - padL) / 24, ch = Math.min(26, Math.max(14, cw * 0.85)), H = padT + ch * 7 + padB;
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const hl = h => `${h % 12 || 12}${h < 12 || h === 24 ? 'am' : 'pm'}`;
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img"><g class="axis">`;
+  days.forEach((d, i) => s += `<text x="0" y="${padT + ch*i + ch/2 + 4}">${d}</text>`);
+  for (let h = 0; h < 24; h += 3) s += `<text x="${padL + cw*h + cw/2}" y="${H-6}" text-anchor="middle">${hl(h).replace('am', 'a').replace('pm', 'p')}</text>`;
+  s += `</g>`;
+  for (let d = 0; d < 7; d++) for (let h = 0; h < 24; h++) {
+    const v = cnt[d][h], k = v ? 12 + 88 * Math.sqrt(v / max) : 0;
+    const fill = v ? `color-mix(in oklab, var(--seq) ${k.toFixed(0)}%, var(--surface))` : 'var(--grid)';
+    s += `<rect data-d="${d}" data-h="${h}" x="${padL + cw*h + 1}" y="${padT + ch*d + 1}" width="${Math.max(cw - 2, 1)}" height="${ch - 2}" rx="3" fill="${fill}"/>`;
+  }
+  el.innerHTML = s + `</svg>`;
+  el.querySelectorAll('rect[data-d]').forEach(c => {
+    const d = +c.dataset.d, h = +c.dataset.h;
+    c.addEventListener('mousemove', e => showTip(e, `<div class="t">${days[d]} ${hl(h)}–${hl(h + 1)}</div><div class="r"><span>Requests</span><b>${cnt[d][h]}</b></div><div class="r"><span>Tokens</span><b>${fmtTok(tok[d][h])}</b></div><div class="r"><span>Spend</span><b>${fmtUSD(usd[d][h])}</b></div>`));
+    c.addEventListener('mouseleave', hideTip);
+  });
+}
+
+function mix(recs) {
+  const names = ['Uncached input', 'Cache writes', 'Cache reads', 'Output'];
+  const toks = [sum(recs, r => r[IN]), sum(recs, r => r[CW5] + r[CW1]), sum(recs, r => r[CR]), sum(recs, r => r[OUT])];
+  const totTok = toks.reduce((a, b) => a + b, 0) || 1;
+  // Split each record's cost by type using its model's rates as weights.
+  const costs = [0, 0, 0, 0];
+  for (const r of recs) {
+    const p = DATA.prices[DATA.models[r[M]]];
+    if (!p || !r[USD]) continue;
+    const [pin, pout, pcr, w5, w1] = p;
+    const w = [r[IN]*pin, r[CW5]*w5 + r[CW1]*w1, r[CR]*pcr, r[OUT]*pout];
+    const ws = w.reduce((a, b) => a + b, 0);
+    if (ws > 0) w.forEach((x, i) => costs[i] += r[USD] * x / ws);
+  }
+  const totUsd = costs.reduce((a, b) => a + b, 0) || 1;
+  $('mix').innerHTML = `<table><thead><tr><th>Type</th><th class="num">Tokens</th><th class="num">Spend</th></tr></thead><tbody>` +
+    names.map((name, i) => `<tr><td>${name}<div class="bar" style="margin:5px 0 0;height:4px"><i style="width:${(toks[i]/totTok*100).toFixed(1)}%"></i></div></td><td class="num">${fmtTok(toks[i])}<div class="muted" style="font-size:11px">${fmtPct(toks[i]/totTok)}</div></td><td class="num">${fmtUSD(costs[i])}<div class="muted" style="font-size:11px">${fmtPct(costs[i]/totUsd)}</div></td></tr>`).join('') +
+    `</tbody></table>`;
+}
+
+function blocksChart(pool, from, now) {
+  const blocks = computeBlocks(pool).filter(b => b.end > from).slice(-60);
+  const limit = METRIC === 'usd' ? DATA.limits.block : null;
+  $('blocks-note').textContent = `${METRIC === 'usd' ? 'Estimated spend' : 'Tokens'} per 5-hour window${blocks.length === 60 ? ' (latest 60)' : ''}. Claude and Codex plans meter usage in rolling 5-hour windows` +
+    (limit ? `; dashed line is your ${fmtUSD(limit)} budget.` : METRIC === 'usd' ? '. Start with --block-limit to draw a budget line.' : '.');
+  if (!blocks.length) { $('blocks').innerHTML = '<div class="empty">No usage windows in this range</div>'; return; }
+  const buckets = blocks.map(b => {
+    const d = new Date(b.start), active = now < b.end;
+    return {
+      label: d.toLocaleDateString([], { month: 'short', day: 'numeric' }),
+      tip: d.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric' }) + ' – ' + new Date(b.end).toLocaleTimeString([], { hour: 'numeric' }) + (active ? ' (active)' : ''),
+      vals: [['v', b.v, active ? 'var(--accent)' : 'color-mix(in oklab, var(--accent) 55%, var(--surface))', METRIC === 'usd' ? 'Spend' : 'Tokens']],
+      b,
+    };
+  });
+  barChart($('blocks'), buckets, { height: 170, limit, tipExtra: x => `<div class="r"><span>Requests</span><b>${x.b.n}</b></div><div class="r"><span>Tokens in / out</span><b>${fmtTok(x.b.inp)} / ${fmtTok(x.b.out)}</b></div>` });
+}
+
+function projects(recs) {
+  const by = new Map();
+  for (const r of recs) {
+    if (!by.has(r[P])) by.set(r[P], { v: 0, n: 0, out: 0, s: new Set() });
+    const p = by.get(r[P]);
+    p.v += val(r); p.n++; p.out += r[OUT]; p.s.add(r[S]);
+  }
+  const rows = [...by.entries()].sort((a, b) => b[1].v - a[1].v || b[1].n - a[1].n).slice(0, 12);
+  $('projects').innerHTML = rows.length ? `<table><thead><tr><th>Project</th><th class="num">Sessions</th><th class="num">Requests</th><th class="num">Output</th><th class="num">${METRIC === 'usd' ? 'Spend' : 'Tokens'}</th></tr></thead><tbody>` +
+    rows.map(([pi, p]) => `<tr><td class="trunc" title="${esc(DATA.projects[pi])}">${esc(DATA.projects[pi])}</td><td class="num">${p.s.size}</td><td class="num">${p.n}</td><td class="num">${fmtTok(p.out)}</td><td class="num"><b>${fmtVal(p.v)}</b></td></tr>`).join('') +
+    `</tbody></table>` : '<div class="empty">No requests in this range</div>';
+}
+
+function recent(pool) {
+  const rows = pool.slice(-15).reverse();
+  $('recent').innerHTML = rows.length ? `<table><thead><tr><th>When</th><th>Tool</th><th>Model</th><th>Project</th><th class="num">Prompt</th><th class="num">Output</th><th class="num">Cost</th></tr></thead><tbody>` +
+    rows.map(r => `<tr><td class="muted" title="${esc(new Date(r[T]).toLocaleString())}">${esc(new Date(r[T]).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</td><td class="muted">${esc(toolOf(r).label)}</td><td><i class="sw" style="background:${modelColor[r[M]]};margin-right:6px;vertical-align:-1px"></i>${esc(shortModel(DATA.models[r[M]]))}${r[SUB] ? ' <span class="muted">· sub</span>' : ''}</td><td class="trunc">${esc(DATA.projects[r[P]])}</td><td class="num">${fmtTok(promptTok(r))}</td><td class="num">${fmtTok(r[OUT])}</td><td class="num">${r[PRICED] ? fmtUSD(r[USD]) : '<span class="muted">–</span>'}</td></tr>`).join('') +
+    `</tbody></table>` : '<div class="empty">No requests yet</div>';
+}
+
+function footer() {
+  const src = DATA.demo ? 'synthetic demo data, not your usage' : Object.values(DATA.sources).map(s => `${esc(s.label)}: ${s.roots.length ? `${s.files.toLocaleString()} files` : 'not found'}`).join(' · ');
+  const up = DATA.unpriced.length ? `<br>No price on file for ${DATA.unpriced.map(m => `<code>${esc(m)}</code>`).join(', ')}. Add them to <code>${esc(DATA.pricesFile || 'prices.json')}</code> and restart; until then they count as $0 (switch to Tokens to compare fairly).` : '';
+  $('foot').innerHTML = `Spend is an estimate at API list prices. On a subscription plan you are not billed per token, so treat it as a relative measure. Limit percentages are what Codex itself reports; Claude Code limits are estimated from your own 5-hour windows.${up}<br>Sources: ${src} · ${DATA.records.length.toLocaleString()} responses indexed · usageglass ${esc(DATA.app?.version || '')}`;
+}
+
+// ---------- wiring ----------
+$('range').addEventListener('click', e => { const r = e.target.dataset?.r; if (!r) return; RANGE = r; save('range', r); render(); });
+$('metric').addEventListener('click', e => { const m = e.target.dataset?.m; if (!m) return; METRIC = m; save('metric', m); render(); });
+$('harness').addEventListener('click', e => { const h = e.target.dataset?.h; if (!h) return; HARNESS = h; save('harness', h); render(); });
+let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 120); });
+setInterval(poll, 3000);
+setInterval(() => { render(); status(); }, 30000);  // keep countdowns and "ago" labels fresh
+poll();
+</script>
+</body>
+</html>

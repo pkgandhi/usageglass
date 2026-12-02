@@ -1,0 +1,37 @@
+{
+  "name": "usageglass",
+  "version": "0.1.0",
+  "description": "Local, live dashboard of your AI coding agent usage: tokens, spend, limits, rhythm and models across Claude Code, Codex and Gemini CLI.",
+  "keywords": [
+    "claude-code",
+    "codex",
+    "gemini-cli",
+    "tokens",
+    "usage",
+    "cost",
+    "dashboard",
+    "llm"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "usageglass": "dist/src/cli.js"
+  },
+  "files": [
+    "dist/src/"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/prebuild.mjs && tsc -p tsconfig.json",
+    "test": "npm run build && node --test \"dist/test/**/*.test.js\"",
+    "start": "npm run build && node dist/src/cli.js",
+    "demo": "npm run build && node dist/src/cli.js --demo",
+    "prepublishOnly": "npm test"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "7.0.2"
+  }
+}
