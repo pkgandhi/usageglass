@@ -1,4 +1,9 @@
-# usageglass
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img alt="usageglass" src="docs/logo-light.svg" height="56">
+  </picture>
+</h1>
 
 A local, live dashboard of your AI coding agent usage: **tokens, spend, limits, rhythm and models** across **Claude Code, Codex and Gemini CLI**.
 
