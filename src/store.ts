@@ -1,9 +1,10 @@
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync, type Stats } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { ADAPTERS } from "./adapters/index.js";
+import { CODEX_PLAN_TYPES, PLANS, type PlanChoice } from "./plans.js";
 import type { Pricing } from "./pricing.js";
 import { summarize, type Summary } from "./summary.js";
-import type { Adapter, FileContext, HostEnv, LimitSnapshot, PromptInfo, RateWindow, Sink, UsageEvent } from "./types.js";
+import type { Adapter, CompactionInfo, FileContext, HostEnv, LimitSnapshot, PromptInfo, RateWindow, Sink, UsageEvent } from "./types.js";
 import { isObj, num, str } from "./util.js";
 
 export interface Rec extends UsageEvent {
@@ -41,6 +42,8 @@ export interface StoreOptions {
   since?: number;
   /** Leave prompt text out of the payload (costs per prompt are still shown). */
   hidePrompts?: boolean;
+  /** What the user pays per harness (from --plan), for plan value and plan-based cost. */
+  plans?: Record<string, PlanChoice>;
 }
 
 /**
@@ -58,6 +61,7 @@ const HISTORY_SPAN = 8 * 864e5;
 export class Store implements Sink {
   readonly records = new Map<string, Rec>();
   readonly prompts = new Map<string, PromptInfo & { tool: string }>();
+  readonly compactions = new Map<string, CompactionInfo & { tool: string }>();
   readonly limits: Record<string, LimitSnapshot> = {};
   readonly limitHistory: Record<string, LimitSnapshot[]> = {};
   readonly unpriced = new Set<string>();
@@ -105,6 +109,14 @@ export class Store implements Sink {
     }
   }
 
+  compaction(tool: string, c: CompactionInfo): void {
+    const session = `${tool}:${c.session}`;
+    const key = `${session}@${c.t}`;
+    if (this.compactions.has(key)) return;
+    this.compactions.set(key, { ...c, session, tool });
+    this.changed = true;
+  }
+
   noteLimits(tool: string, t: number, raw: unknown): void {
     if (!isObj(raw)) return;
     const windows: RateWindow[] = [];
@@ -133,6 +145,16 @@ export class Store implements Sink {
     if (t < (this.limits[tool]?.seen ?? 0)) return; // keep the most recent snapshot
     this.limits[tool] = snap;
     this.changed = true;
+  }
+
+  /** --plan choices, plus plans the logs reveal (Codex logs its plan type) when not given. */
+  private planChoices(): Record<string, PlanChoice & { detected?: boolean }> {
+    const out: Record<string, PlanChoice & { detected?: boolean }> = { ...(this.opts.plans ?? {}) };
+    const type = this.limits.codex?.plan;
+    const id = type ? CODEX_PLAN_TYPES[type] : undefined;
+    const plan = id ? PLANS.find((p) => p.id === id) : undefined;
+    if (!out.codex && plan) out.codex = { id: plan.id, usd: plan.usd, detected: true };
+    return out;
   }
 
   // ---------------------------------------------------------------- scanning
@@ -248,7 +270,7 @@ export class Store implements Sink {
   private build(): string {
     const tables = {
       models: new Map<string, number>(), projects: new Map<string, number>(), sessions: new Map<string, number>(),
-      tools: new Map<string, number>(), prompts: new Map<string, number>(),
+      tools: new Map<string, number>(), prompts: new Map<string, number>(), branches: new Map<string, number>(),
     };
     const idx = (m: Map<string, number>, k: string): number => {
       let i = m.get(k);
@@ -271,7 +293,14 @@ export class Store implements Sink {
       idx(tables.tools, r.tool), r.priced ? 1 : 0,
       r.prompt !== undefined ? tables.prompts.get(r.prompt) ?? -1 : -1,
       cache.get(r) ?? CACHE.NONE,
+      r.window ?? 0,
+      r.branch ? idx(tables.branches, r.branch) : -1,
     ]);
+    // Compactions in sessions that have usage: [time, session index, context before or 0].
+    const compactions = [...this.compactions.values()]
+      .filter((c) => tables.sessions.has(c.session))
+      .sort((a, b) => a.t - b.t)
+      .map((c) => [c.t, tables.sessions.get(c.session)!, c.pre ?? 0]);
     const labels = labelMap(this.opts.adapters);
     const prices: Record<string, unknown> = {};
     for (const m of tables.models.keys()) prices[m] = this.opts.pricing.rate(m);
@@ -284,6 +313,10 @@ export class Store implements Sink {
       tools: [...tables.tools.keys()].map((id) => ({ id, label: labels.get(id) ?? id })),
       records: rows,
       prompts: promptRows,
+      branches: [...tables.branches.keys()],
+      compactions,
+      plans: this.planChoices(),
+      planCatalog: PLANS,
       unpriced: [...this.unpriced].sort(),
       rateLimits: this.limits,
       sources: this.sources,

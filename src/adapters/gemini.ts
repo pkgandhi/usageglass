@@ -1,4 +1,5 @@
 import { basename, dirname, join } from "node:path";
+import { contextWindow } from "../context.js";
 import type { Adapter } from "../types.js";
 import { baseName, existingDirs, isObj, num, obj, parseTime, promptText, str } from "../util.js";
 
@@ -45,10 +46,12 @@ export const geminiCli: Adapter = {
       const cached = num(tok.cached);
       const thoughts = num(tok.thoughts);
       const inputTokens = num(tok.input) + num(tok.tool);
+      const model = str(m.model) ?? "gemini-unknown";
       sink.emit("gemini", {
         key: `gemini:${session}:${str(m.id) ?? i}`,
         t,
-        model: str(m.model) ?? "gemini-unknown",
+        model,
+        window: contextWindow(model),
         project,
         session,
         inp: Math.max(inputTokens - cached, 0),

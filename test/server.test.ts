@@ -43,7 +43,8 @@ test("serves the dashboard and its data", async () => {
 test("payload indices are consistent", async () => {
   const d = JSON.parse((await get("/api/data")).body);
   for (const r of d.records) {
-    assert.equal(r.length, 16);
+    assert.equal(r.length, 18);
+    assert.ok(r[17] === -1 || d.branches[r[17]] !== undefined);
     assert.ok(r[14] === -1 || d.prompts[r[14]] !== undefined);
     assert.ok(d.models[r[1]] !== undefined && d.projects[r[2]] !== undefined && d.tools[r[12]] !== undefined);
   }

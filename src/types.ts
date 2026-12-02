@@ -26,6 +26,20 @@ export interface UsageEvent {
   prompt?: string;
   /** Separate conversation thread within a session (e.g. a subagent), for cache analysis. */
   thread?: string;
+  /** The model's context window in tokens, if known. */
+  window?: number;
+  /** Git branch the session was on, if logged. */
+  branch?: string;
+}
+
+/** The harness shrank a session's context (compaction / summarization). */
+export interface CompactionInfo {
+  t: number;
+  session: string;
+  /** "auto" or "manual" if logged. */
+  trigger: string | null;
+  /** Context size just before, if logged. */
+  pre: number | null;
 }
 
 /** A prompt the user typed, which may lead to many model responses. */
@@ -60,6 +74,7 @@ export interface LimitSnapshot {
 export interface Sink {
   emit(tool: string, ev: UsageEvent): void;
   prompt(tool: string, p: PromptInfo): void;
+  compaction(tool: string, c: CompactionInfo): void;
   noteLimits(tool: string, t: number, raw: unknown): void;
 }
 

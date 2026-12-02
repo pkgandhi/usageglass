@@ -9,6 +9,8 @@ import { loadDemo } from "./demo.js";
 import { loadPriceFile, Pricing } from "./pricing.js";
 import { DASHBOARD_HTML, VERSION } from "./generated/assets.js";
 import { desktopNotify, Notifier } from "./notify.js";
+import { parsePlanArg, PLANS } from "./plans.js";
+import { buildReport, formatReport, FORMATS, GROUPS, parseWhen, type Format, type Group } from "./report.js";
 import { createDashboardServer } from "./server.js";
 import { statusline } from "./statusline.js";
 import { Store } from "./store.js";
@@ -19,6 +21,7 @@ Reads the session logs those tools already write; nothing leaves your machine.
 
 Usage: usageglass [options]           Start the dashboard
        usageglass statusline [options] Print one status line and exit (for Claude Code's statusLine)
+       usageglass report [options]     Print a usage report (table, CSV or JSON) and exit
 
 Options:
   -p, --port <n>           Port to serve on (default 8765; tries the next ones if busy)
@@ -28,11 +31,22 @@ Options:
       --notify             Desktop notification at 80% and 95% of a limit or budget,
                            and when you're on pace to hit one before it resets
       --hide-prompts       Don't show prompt text in the dashboard (costs still shown)
+      --plan <tool=plan,..> Your subscriptions, for plan value and real cost, e.g.
+                           claude=max,codex=chatgpt-plus,gemini=google-ai-pro or claude=100
+                           (can also be set in the dashboard; see --plans for the list)
+      --plans              List the known plans and prices, then exit
       --prices <file>      Extra model prices (default: ${defaultPricesFile()})
       --demo               Show synthetic demo data instead of your logs
       --no-open            Don't open a browser tab
   -v, --version            Print the version
   -h, --help               Show this help
+
+Report options:
+      --since <when>       Start: 30d, 12h, 2w, or a date like 2026-11-01 (default 30d)
+      --until <when>       End (default now); a date includes that whole day
+      --by <group>         ${GROUPS.join(", ")} (default day)
+      --format <fmt>       ${FORMATS.join(", ")} (default table)
+      --harness <id>       Only one harness: claude, codex or gemini
 
 Environment: CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_DIR override where logs are read from.
 `;
@@ -83,6 +97,13 @@ async function main(): Promise<void> {
         demo: { type: "boolean" },
         notify: { type: "boolean" },
         "hide-prompts": { type: "boolean" },
+        plan: { type: "string" },
+        plans: { type: "boolean" },
+        since: { type: "string" },
+        until: { type: "string" },
+        by: { type: "string" },
+        format: { type: "string" },
+        harness: { type: "string" },
         "no-open": { type: "boolean" },
         version: { type: "boolean", short: "v" },
         help: { type: "boolean", short: "h" },
@@ -95,8 +116,12 @@ async function main(): Promise<void> {
   }
   if (values.help) return void process.stdout.write(HELP);
   if (values.version) return void console.log(VERSION);
+  if (values.plans) return void process.stdout.write(planList());
   const command = positionals[0];
-  if (positionals.length > 1 || (command !== undefined && command !== "statusline")) fail(`unknown command "${positionals.join(" ")}"`);
+  if (positionals.length > 1 || (command !== undefined && command !== "statusline" && command !== "report")) fail(`unknown command "${positionals.join(" ")}"`);
+  if (command !== "report") {
+    for (const k of ["since", "until", "by", "format", "harness"] as const) if (values[k] !== undefined) fail(`--${k} only applies to "usageglass report"`);
+  }
 
   const explicitPort = values.port !== undefined;
   const port = explicitPort ? positive("port", values.port)! : 8765;
@@ -115,6 +140,8 @@ async function main(): Promise<void> {
   }
 
   if (command === "statusline") return runStatusline({ pricing, budgets, pricesFile, demo: !!values.demo });
+  if (command === "report") return runReport(values, pricing, pricesFile);
+  const plans = parsePlans(values.plan);
 
   const demo = !!values.demo;
   const store = new Store({
@@ -126,6 +153,7 @@ async function main(): Promise<void> {
     appVersion: VERSION,
     demo,
     hidePrompts: !!values["hide-prompts"],
+    plans,
   });
   const notifier = values.notify
     ? new Notifier((a) => {
@@ -172,6 +200,56 @@ async function main(): Promise<void> {
   const stop = () => server.close(() => process.exit(0));
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
+}
+
+function parsePlans(v: string | undefined) {
+  if (!v) return {};
+  try {
+    return parsePlanArg(v, ADAPTERS.map((a) => a.id));
+  } catch (e) {
+    fail((e as Error).message);
+  }
+}
+
+function planList(): string {
+  const lines = ["Known plans (USD per month, billed monthly; checked 2026-12-02):", ""];
+  for (const a of ADAPTERS) {
+    lines.push(`${a.label}:`);
+    for (const p of PLANS.filter((x) => x.tool === a.id)) {
+      lines.push(`  ${p.id.padEnd(22)} ${("$" + p.usd.toFixed(2).replace(/\.00$/, "")).padStart(7)}  ${p.name}${p.confirmed ? "" : "  (unconfirmed: " + p.source + ")"}`);
+    }
+    lines.push("");
+  }
+  lines.push("Use e.g. --plan claude=claude-max (or claude=max), or a custom amount: --plan codex=25");
+  return lines.join("\n") + "\n";
+}
+
+function runReport(values: Record<string, string | boolean | undefined>, pricing: Pricing, pricesFile: string): void {
+  const now = Date.now();
+  const s = (k: string) => values[k] as string | undefined;
+  const from = parseWhen(s("since") ?? "30d", now);
+  if (from === null) fail(`--since: can't read "${s("since")}" (use 30d, 12h, 2w or a date like 2026-11-01)`);
+  let to = now;
+  if (s("until") !== undefined) {
+    const u = parseWhen(s("until")!, now);
+    if (u === null) fail(`--until: can't read "${s("until")}"`);
+    to = /^\d{4}-\d{2}-\d{2}$/.test(s("until")!.trim()) ? new Date(u).setDate(new Date(u).getDate() + 1) : u;
+  }
+  if (to <= from) fail("--until must be after --since");
+  const by = (s("by") ?? "day") as Group;
+  if (!GROUPS.includes(by)) fail(`--by must be one of ${GROUPS.join(", ")}`);
+  const format = (s("format") ?? "table") as Format;
+  if (!FORMATS.includes(format)) fail(`--format must be one of ${FORMATS.join(", ")}`);
+  const tool = s("harness");
+  if (tool && !ADAPTERS.some((a) => a.id === tool)) fail(`--harness must be one of ${ADAPTERS.map((a) => a.id).join(", ")}`);
+
+  const demo = !!values.demo;
+  // Files last written before the start can't hold usage in the period.
+  const store = new Store({ adapters: demo ? [] : ADAPTERS, pricing, host: { home: homedir(), env: process.env }, pricesFile, appVersion: VERSION, demo, since: from });
+  if (demo) loadDemo(store, now);
+  else store.scan();
+  const rows = buildReport(store.records.values(), { by, from, to, tool, labels: new Map(ADAPTERS.map((a) => [a.id, a.label])), prompts: store.prompts });
+  process.stdout.write(formatReport(rows, format, by));
 }
 
 /** Only what the line needs: the last 8 days of logs (7-day window plus a 5-hour block). */

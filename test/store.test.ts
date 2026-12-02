@@ -26,9 +26,9 @@ test("unpriced models are tracked and the payload version only moves on change",
   const s = make();
   s.commit();
   const v = s.version;
-  s.emit("codex", { ...ev(10), key: "x", model: "gpt-6.1-sol" });
+  s.emit("codex", { ...ev(10), key: "x", model: "acme-model-1" });
   s.commit();
   assert.equal(s.version, v + 1);
-  assert.deepEqual([...s.unpriced], ["gpt-6.1-sol"]);
-  assert.deepEqual(JSON.parse(s.json).unpriced, ["gpt-6.1-sol"]);
+  assert.deepEqual([...s.unpriced], ["acme-model-1"]);
+  assert.deepEqual(JSON.parse(s.json).unpriced, ["acme-model-1"]);
 });

@@ -19,6 +19,9 @@ const TOOLS: { id: string; weight: number; models: [string, number][] }[] = [
   { id: "gemini", weight: 0.12, models: [["gemini-2.5-pro", 1]] },
 ];
 
+const BRANCHES = ["main", "feat/pagination", "fix/flaky-retry", "chore/release-ci", "feat/dark-mode"];
+const WINDOWS: Record<string, number> = { claude: 1_000_000, codex: 400_000, gemini: 1_048_576 };
+
 const PROMPTS = [
   "Add pagination to the list endpoint and update the tests",
   "Why does the build fail on CI but not locally?",
@@ -61,7 +64,10 @@ export function loadDemo(store: Store, now = Date.now()): void {
       const project = PROJECTS[Math.floor(rand() * PROJECTS.length)]!;
       const session = `demo-${++sessionNo}`;
       let context = 12_000 + Math.floor(rand() * 8_000);
-      const turns = 5 + Math.floor(rand() * 35);
+      // Most sessions are short; some run long enough to grow a big context and get compacted.
+      const long = rand() < 0.12;
+      const turns = 5 + Math.floor(rand() * 35) + (long ? 70 : 0);
+      const branch = BRANCHES[Math.floor(rand() * BRANCHES.length)]!;
       let prompt = "", promptLeft = 0, promptNo = 0, expired = false;
       for (let i = 0; i < turns && t <= now; i++) {
         if (promptLeft-- <= 0) {
@@ -93,8 +99,15 @@ export function loadDemo(store: Store, now = Date.now()): void {
           sub,
           prompt,
           thread: sub ? `${session}:agent` : undefined,
+          window: WINDOWS[tool.id],
+          branch,
         });
-        context += fresh + out;
+        context += long ? 2 * (fresh + out) : fresh + out;
+        if (context > 420_000) {
+          store.compaction(tool.id, { t: t + 10_000, session, trigger: "auto", pre: context });
+          context = 25_000 + Math.floor(rand() * 10_000);
+          expired = tool.id === "claude"; // the summary is a new prompt prefix: written to cache again
+        }
         t += (20 + Math.floor(rand() * 160)) * 1000;
         if (tool.id === "claude" && rand() < 0.03) {
           t += 65 * 6e4; // a long break: the next turn finds the cache expired

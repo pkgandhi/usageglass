@@ -40,10 +40,12 @@ Want to look around first? `npx usageglass --demo` shows synthetic data instead 
 | **Token mix** | Uncached input, cache writes, cache reads and output, with what each costs |
 | **5-hour windows** | Usage per window, with an optional budget line |
 | **Prompts** | What each prompt cost: every model call, tool loop and subagent it led to, added up. Sort by costliest or latest |
+| **Sessions** | Each session's length, calls, peak context and cost. Click one to see its context grow call by call, where it was compacted, and what each call cost. Shows how much more calls cost once a session's context is large |
+| **Plan value** | Pick your plan (Claude Pro/Max/Ultra, ChatGPT Plus/Pro, Google AI Pro/Ultra, or a custom amount) and see your API-equivalent usage against it, month by month. Codex's plan is detected from its logs |
 | **Cache health** | How much of your prompt came from cache, what caching saved, and what you paid to write the cache again after a pause or a changed prompt |
 | **Projects, recent requests** | Where the usage went, and the latest calls |
 
-Filter by harness and time range, and switch between **Spend** and **Tokens**. The choice is remembered, and can be set in the URL: `?harness=codex&metric=tok&range=30d`.
+Filter by harness and time range, and switch between **Spend** and **Tokens**. Once you've picked a plan, switch the cost basis from **API rates** to **My plans** to see what each prompt, session and day really cost you: each month's plan price is shared across that month's usage, in proportion to its API-rate cost (harnesses without a plan stay at API rates). The choice is remembered, and can be set in the URL: `?harness=codex&metric=tok&range=30d`.
 
 ## Status line
 
@@ -62,6 +64,19 @@ To show it in Claude Code, install usageglass globally (`npm install -g usagegla
 ```
 
 Claude Code passes the current session on stdin, so the line starts with that session's cost. The line reads only the last 8 days of logs, so it typically takes well under a second.
+
+## Reports
+
+`usageglass report` prints a summary and exits, as a table, CSV or JSON, for invoices, spreadsheets and scripts:
+
+```
+usageglass report                                  # last 30 days, by day
+usageglass report --by project --since 2026-11-01 --format csv > november.csv
+usageglass report --by prompt --since 7d           # your most expensive prompts
+usageglass report --by branch --harness claude --format json
+```
+
+Group with `--by day|week|month|tool|model|project|branch|session|prompt`. `--since` and `--until` take `30d`, `12h`, `2w` or a date (a date in `--until` includes that whole day). Costs are at API list prices.
 
 ## Notifications
 
@@ -91,7 +106,13 @@ Claude.ai, ChatGPT and Gemini web or desktop chats are not stored on your machin
 
 ### Prices
 
-Anthropic models are priced out of the box. Other models show as "no price" and count as $0 in spend (they still appear fully in the Tokens view) until you add them to a prices file:
+Built-in API list prices cover current Claude, OpenAI (GPT-6.x, used by Codex) and Gemini models, checked against each vendor's pricing page on 2026-12-02. They include long-context rates (OpenAI above 272K prompt tokens, Gemini Pro above 200K, Claude Haiku 5.5 above 100K) and announced price changes, so each response is priced at the rate in effect when it was made. Batch, priority/fast tiers, regional uplifts and Gemini's hourly cache-storage fee are not included.
+
+Plans: `usageglass --plans` lists the built-in subscription prices. Claude and Google prices were confirmed on their own pages; ChatGPT prices come from third-party price lists because OpenAI's page shows no prices without JavaScript, and the dashboard says so. Choose **Custom** in the dashboard, or pass `--plan codex=25`, if you pay something different.
+
+### Your own prices
+
+Models without a built-in price (a brand-new model, or another vendor's) show as "no price" and count as $0 in spend (they still appear fully in the Tokens view) until you add them to a prices file. The same file can replace a built-in price, for example if you have negotiated rates:
 
 ```jsonc
 // ~/.config/usageglass/prices.json   (Windows: %APPDATA%\usageglass\prices.json)
@@ -102,13 +123,14 @@ Anthropic models are priced out of the box. Other models show as "no price" and 
 }
 ```
 
-Keys are model-id prefixes as they appear on the dashboard (e.g. a key `gpt-6` covers `gpt-6.1-sol`). The numbers above are placeholders; use your provider's current price list. `cache_read` and `cache_write` default to the input price when omitted. Restart usageglass after editing, or point to a file with `--prices <file>`.
+Keys are model-id prefixes as they appear on the dashboard; the longest matching key wins, whether built-in or yours, so to replace a built-in price use its full model id (`usageglass report --by model` lists them). An entry you add has a single rate (no long-context tier). The numbers above are placeholders; use your provider's current price list. `cache_read` and `cache_write` default to the input price when omitted. Restart usageglass after editing, or point to a file with `--prices <file>`.
 
 ## Options
 
 ```
 usageglass [options]             Start the dashboard
 usageglass statusline [options]  Print one status line and exit
+usageglass report [options]      Print a usage report (table, CSV or JSON) and exit
 
   -p, --port <n>           Port to serve on (default 8765; tries the next ones if busy)
       --interval <sec>     Seconds between log scans (default 2)
@@ -117,6 +139,8 @@ usageglass statusline [options]  Print one status line and exit
       --notify             Desktop notification at 80% and 95% of a limit or budget,
                            and when you're on pace to hit one before it resets
       --hide-prompts       Don't show prompt text in the dashboard (costs still shown)
+      --plan <tool=plan>   Your subscriptions, e.g. claude=max,codex=chatgpt-plus or claude=100
+      --plans              List the known plans and prices
       --prices <file>      Extra model prices
       --demo               Show synthetic demo data instead of your logs
       --no-open            Don't open a browser tab

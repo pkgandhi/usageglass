@@ -1,4 +1,5 @@
 import { basename, dirname, join } from "node:path";
+import { contextWindow } from "../context.js";
 import type { Adapter, FileContext } from "../types.js";
 import { baseName, existingDirs, num, obj, parseTime, promptText, str } from "../util.js";
 
@@ -14,7 +15,7 @@ export const claudeCode: Adapter = {
   id: "claude",
   label: "Claude Code",
   format: "jsonl",
-  lineHints: ['"usage"', '"promptId"'],
+  lineHints: ['"usage"', '"promptId"', '"compact_boundary"'],
 
   roots({ home, env }) {
     const fromEnv = (env.CLAUDE_CONFIG_DIR ?? "").split(",").filter(Boolean).map((d) => join(d.trim(), "projects"));
@@ -29,6 +30,12 @@ export const claudeCode: Adapter = {
     if (t === null) return;
     const project = baseName(d.cwd) ?? projectFromDir(ctx.topDir);
     const session = str(d.sessionId) ?? basename(ctx.path, ".jsonl");
+
+    if (d.type === "system" && d.subtype === "compact_boundary") {
+      const cm = obj(d.compactMetadata);
+      sink.compaction("claude", { t, session, trigger: str(cm.trigger) ?? null, pre: num(cm.preTokens) || null });
+      return;
+    }
 
     if (d.type === "user") {
       if (!promptId) return;
@@ -50,11 +57,12 @@ export const claudeCode: Adapter = {
     const reported5m = cc.ephemeral_5m_input_tokens;
     const cw5 = typeof reported5m !== "number" || num(reported5m) + cw1 < cw ? Math.max(cw - cw1, 0) : num(reported5m);
     const id = str(m.id);
+    const base = model.split("[")[0]!;
     const key = id ? `${id}:${str(d.requestId) ?? ""}` : str(d.uuid) ?? `${t}:${model}`;
     sink.emit("claude", {
       key,
       t,
-      model: model.split("[")[0]!,
+      model: base,
       project,
       session,
       inp: num(usage.input_tokens),
@@ -67,6 +75,8 @@ export const claudeCode: Adapter = {
       sub: d.isSidechain === true,
       prompt: promptId ? `claude:${promptId}` : undefined,
       thread: str(d.agentId),
+      window: /\[1m\]/i.test(model) ? 1_000_000 : contextWindow(base),
+      branch: branchName(d.gitBranch),
     });
   },
 };
@@ -86,6 +96,12 @@ function resolvePrompt(d: Record<string, unknown>, ctx: FileContext): string | u
   }
   if (own) ctx.lastPrompt = own;
   return pid;
+}
+
+/** A real branch name; "HEAD" means a detached checkout (or no repo), which says nothing. */
+function branchName(x: unknown): string | undefined {
+  const b = str(x);
+  return b && b !== "HEAD" ? b : undefined;
 }
 
 /** "-Users-me-code-my-app" -> "app"-ish fallback when a line has no cwd. */

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { contextWindow } from "../context.js";
 import type { Adapter, FileContext, Sink } from "../types.js";
 import { baseName, existingDirs, num, obj, parseTime, promptText, str } from "../util.js";
 
@@ -18,7 +19,7 @@ export const codex: Adapter = {
   id: "codex",
   label: "Codex",
   format: "jsonl",
-  lineHints: ['"session_meta"', '"turn_context"', '"token_usage_record"', '"token_count"', '"task_started"', '"user_message"', '"role":"user"', '"role": "user"'],
+  lineHints: ['"compacted"', '"session_meta"', '"turn_context"', '"token_usage_record"', '"token_count"', '"task_started"', '"user_message"', '"role":"user"', '"role": "user"'],
 
   roots({ home, env }) {
     const base = env.CODEX_HOME || join(home, ".codex");
@@ -33,6 +34,8 @@ export const codex: Adapter = {
     if (type === "session_meta") {
       ctx.session = str(p.id) ?? str(p.session_id) ?? ctx.session;
       ctx.project = baseName(p.cwd) ?? ctx.project;
+      ctx.window = num(p.context_window) || ctx.window;
+      ctx.branch = str(obj(p.git).branch) ?? ctx.branch;
     } else if (type === "turn_context") {
       ctx.model = str(p.model) ?? ctx.model;
       ctx.project = baseName(p.cwd) ?? ctx.project;
@@ -41,6 +44,9 @@ export const codex: Adapter = {
       const meta = obj(p.internal_chat_message_metadata_passthrough);
       const turn = str(meta.root_turn_id) ?? str(meta.turn_id) ?? (ctx.turn as string | undefined);
       notePrompt(turn, d.timestamp, promptText(p.content), ctx, sink);
+    } else if (type === "compacted" || (type === "event_msg" && p.type === "context_compacted")) {
+      const t = parseTime(d.timestamp);
+      if (t !== null) sink.compaction("codex", { t, session: (ctx.session as string | undefined) ?? ctx.path, trigger: null, pre: null });
     } else if (type === "token_usage_record") {
       ctx.hasRecords = true;
       const key = str(p.response_id) ?? `${str(p.turn_id) ?? ""}:${String(d.timestamp)}`;
@@ -57,6 +63,7 @@ export const codex: Adapter = {
         const t = parseTime(d.timestamp);
         if (p.rate_limits && t !== null) sink.noteLimits("codex", t, p.rate_limits);
         const info = obj(p.info);
+        ctx.window = num(info.model_context_window) || ctx.window;
         if (ctx.hasRecords || !info.last_token_usage) return;
         const total = obj(info.total_token_usage).total_tokens;
         emitUsage(`${String(ctx.session ?? ctx.path)}:${String(total)}`, d.timestamp, obj(info.last_token_usage), ctx.turn as string | undefined, ctx, sink);
@@ -97,5 +104,7 @@ function emitUsage(key: string, ts: unknown, u: Record<string, unknown>, turn: s
     out: num(u.output_tokens),
     think: num(u.reasoning_output_tokens),
     prompt: turn ? `codex:${turn}` : undefined,
+    window: num(ctx.window) || contextWindow(String(ctx.model ?? "")),
+    branch: ctx.branch as string | undefined,
   });
 }

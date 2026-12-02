@@ -35,7 +35,7 @@ test("one record per response; cached input is split out; reasoning is part of o
   assert.equal(r.length, 2, "token_count events are not double counted");
   assert.deepEqual(
     r.map((x) => [x.model, x.project, x.inp, x.cr, x.out, x.think, x.priced]),
-    [["gpt-6-luna", "api", 14847 - 11392, 11392, 33, 0, false], ["gpt-6.1-sol", "api", 21172 - 20224, 20224, 425, 300, false]],
+    [["gpt-6-luna", "api", 14847 - 11392, 11392, 33, 0, true], ["gpt-6.1-sol", "api", 21172 - 20224, 20224, 425, 300, true]],
   );
   assert.equal(s.limits.codex!.windows[0]!.used, 41);
   assert.equal(s.limits.codex!.windows[0]!.label, "5-hour");
