@@ -22,6 +22,22 @@ export interface UsageEvent {
   fast?: boolean;
   /** Produced by a subagent (Claude Code sidechain). */
   sub?: boolean;
+  /** Id of the user prompt that led to this response (see `Sink.prompt`). */
+  prompt?: string;
+  /** Separate conversation thread within a session (e.g. a subagent), for cache analysis. */
+  thread?: string;
+}
+
+/** A prompt the user typed, which may lead to many model responses. */
+export interface PromptInfo {
+  /** Unique, stable id; responses reference it via `UsageEvent.prompt`. */
+  id: string;
+  /** Epoch ms when the prompt was sent. */
+  t: number;
+  /** The prompt text if the log has it (truncated), else null. */
+  text: string | null;
+  session: string;
+  project: string;
 }
 
 export interface RateWindow {
@@ -43,6 +59,7 @@ export interface LimitSnapshot {
 /** Where adapters send what they parse. */
 export interface Sink {
   emit(tool: string, ev: UsageEvent): void;
+  prompt(tool: string, p: PromptInfo): void;
   noteLimits(tool: string, t: number, raw: unknown): void;
 }
 

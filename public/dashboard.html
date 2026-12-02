@@ -101,6 +101,15 @@ tr:last-child td { border-bottom: 0; }
 #tip .r { display: flex; justify-content: space-between; gap: 14px; color: var(--text-2); }
 #tip .r b { color: var(--text); font-weight: 550; }
 .empty { color: var(--text-3); padding: 30px 0; text-align: center; }
+.card .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.seg.small button { font-size: 12px; padding: 3px 9px; }
+.ptext { max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
+.forecast { color: var(--warn); }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-bottom: 14px; }
+.stat .label { color: var(--text-2); font-size: 12px; }
+.stat .v { font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
+.stat .foot { color: var(--text-3); font-size: 12px; }
+.tip-line { color: var(--text-2); font-size: 12px; margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--grid); }
 footer { color: var(--text-3); font-size: 12px; margin-top: 18px; line-height: 1.6; }
 @media (max-width: 1000px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -111,6 +120,8 @@ footer { color: var(--text-3); font-size: 12px; margin-top: 18px; line-height: 1
   .wrap { padding: 20px 16px 40px; }
   .kpis { grid-template-columns: minmax(0, 1fr); }
   .kpis .limits { grid-column: span 1; }
+  .ptext { white-space: normal; min-width: 180px; }
+  .stats { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
 </head>
@@ -165,6 +176,20 @@ footer { color: var(--text-3); font-size: 12px; margin-top: 18px; line-height: 1
       <div class="chart" id="blocks"></div>
     </div>
 
+    <div class="card c7">
+      <div class="head">
+        <div><h2>Prompts</h2><p class="note" id="prompts-note">What each prompt cost, including every model call and subagent it led to</p></div>
+        <div class="seg small" id="psort" role="group" aria-label="Sort prompts">
+          <button data-ps="cost">Costliest</button><button data-ps="latest">Latest</button>
+        </div>
+      </div>
+      <div class="tablewrap" id="prompts"></div>
+    </div>
+    <div class="card c5">
+      <h2>Cache health</h2><p class="note" id="cache-note">How well prompt caching is working</p>
+      <div id="cache"></div>
+    </div>
+
     <div class="card c5">
       <h2>Projects</h2><p class="note">By working directory</p>
       <div class="tablewrap" id="projects"></div>
@@ -180,15 +205,17 @@ footer { color: var(--text-3); font-size: 12px; margin-top: 18px; line-height: 1
 
 <script>
 // Record layout from /api/data
-const T=0, M=1, P=2, S=3, IN=4, CW5=5, CW1=6, CR=7, OUT=8, TH=9, USD=10, SUB=11, TOOL=12, PRICED=13;
+const T=0, M=1, P=2, S=3, IN=4, CW5=5, CW1=6, CR=7, OUT=8, TH=9, USD=10, SUB=11, TOOL=12, PRICED=13, PR=14, CK=15;
+const CK_START=1, CK_BREAK=2, CK_NEW=3, CK_MISS=4;  // why a response wrote to the cache
 const RANGES = { '24h': 864e5, '7d': 7*864e5, '30d': 30*864e5, '90d': 90*864e5, 'all': Infinity };
 const SLOTS = ['--s1','--s2','--s3','--s4','--s5','--s6','--s7'];
 const HOUR = 36e5, BLOCK = 5*HOUR;
 
 const saved = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
-let DATA = null, VERSION = -1, lastOk = 0, modelColor = {};
+let DATA = null, SUMMARY = null, VERSION = -1, lastOk = 0, modelColor = {};
 const qs = new URLSearchParams(location.search);  // ?range=30d&metric=tok&harness=codex
+let PSORT = saved('psort', 'cost');
 let RANGE = qs.get('range') || saved('range', '7d'), HARNESS = qs.get('harness') || saved('harness', 'all'), METRIC = qs.get('metric') || saved('metric', 'usd');
 if (!(RANGE in RANGES)) RANGE = '7d';
 if (METRIC !== 'usd' && METRIC !== 'tok') METRIC = 'usd';
@@ -217,11 +244,15 @@ async function poll() {
     if (v !== VERSION) {
       DATA = await (await fetch('/api/data', { cache: 'no-store' })).json();
       VERSION = DATA.version;
+      await loadSummary();
       assignColors();
       render();
     }
   } catch (e) { /* server down; status() shows it */ }
   status();
+}
+async function loadSummary() {
+  try { SUMMARY = await (await fetch('/api/summary', { cache: 'no-store' })).json(); } catch { /* keep the last one */ }
 }
 function status() {
   const ok = Date.now() - lastOk < 10000;
@@ -258,6 +289,8 @@ function render() {
   heatmap(recs);
   mix(recs);
   blocksChart(pool, from, now);
+  prompts(recs);
+  cache(recs);
   projects(recs);
   recent(pool);
   footer();
@@ -269,6 +302,7 @@ function controls() {
   h.innerHTML = [{ id: 'all', label: 'All' }, ...DATA.tools].map(t => `<button data-h="${esc(t.id)}" aria-pressed="${t.id === HARNESS}">${esc(t.label)}</button>`).join('');
   document.querySelectorAll('#metric button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === METRIC));
   document.querySelectorAll('#range button').forEach(b => b.setAttribute('aria-pressed', b.dataset.r === RANGE));
+  document.querySelectorAll('#psort button').forEach(b => b.setAttribute('aria-pressed', b.dataset.ps === PSORT));
 }
 
 function kpis(recs, from, now) {
@@ -287,57 +321,50 @@ function kpis(recs, from, now) {
   const sessions = new Set(recs.map(r => r[S])).size, sub = sum(recs, r => r[SUB]);
   const tools = new Set(recs.map(r => r[TOOL])).size;
   $('k-req').textContent = recs.length.toLocaleString();
-  $('k-req-f').textContent = `${sessions} session${sessions === 1 ? '' : 's'}` +
+  const np = new Set(recs.filter(r => r[PR] >= 0).map(r => r[PR])).size;
+  $('k-req-f').textContent = (np ? `${np.toLocaleString()} prompt${np === 1 ? '' : 's'} · ` : '') + `${sessions} session${sessions === 1 ? '' : 's'}` +
     (tools > 1 ? ` · ${tools} tools` : '') + (sub ? ` · ${sub} by subagents` : '');
 }
 
-// Reported limits (Codex logs them) or an estimate from Claude Code's 5-hour windows.
+// Limits come from /api/summary (the same numbers the statusline and notifications use).
 function limits(now) {
   const rows = [];
-  const tools = HARNESS === 'all' ? DATA.tools : DATA.tools.filter(t => t.id === HARNESS);
-  for (const t of tools) {
-    const rl = DATA.rateLimits[t.id];
-    if (rl) {
-      const asOf = now - rl.seen > 10 * 6e4 ? ` · as of ${ago(rl.seen)}` : '';
-      for (const w of rl.windows) {
-        const reset = w.resets && w.resets <= now;
-        rows.push({
-          name: `${t.label} · ${w.label}`,
-          value: reset ? '0%' : `${Math.round(w.used)}%`,
-          frac: reset ? 0 : w.used / 100,
-          warn: !reset && w.used >= 80,
-          foot: reset ? `Reset ${ago(w.resets)}; no use logged since` : (w.resets ? `Resets in ${fmtDur(w.resets - now)}` : 'Reported by ' + t.label) + asOf,
-        });
-      }
-    } else if (t.id === 'claude') {
-      const own = DATA.records.filter(r => toolOf(r).id === 'claude');
-      const blocks = computeBlocks(own);
-      const last = blocks[blocks.length - 1];
-      const cur = last && now < last.end ? last : null;
-      const peak = blocks.filter(b => b !== cur).reduce((m, b) => Math.max(m, b.usd), 0);
-      const limit = DATA.limits.block, ref = limit || peak;
-      const spent = cur ? cur.usd : 0;
+  for (const l of (SUMMARY?.limits || [])) {
+    if (HARNESS !== 'all' && l.tool !== HARNESS) continue;
+    const name = `${l.toolLabel} · ${l.label}`;
+    if (l.kind === 'reported') {
+      const reset = l.resetsAt && l.resetsAt <= now;
+      const asOf = now - l.asOf > 10 * 6e4 ? ` · as of ${ago(l.asOf)}` : '';
+      const hit = !reset && l.hitAt && l.hitAt > now;
       rows.push({
-        name: `${t.label} · 5-hour (est.)`,
-        value: fmtUSD(spent),
-        frac: ref ? Math.min(spent / ref, 1) : 0,
-        warn: !!(limit && spent / limit >= 0.8),
-        foot: !cur ? 'No active window; it starts with your next prompt'
-          : `Resets in ${fmtDur(cur.end - now)} · ` + (limit ? `${fmtPct(spent/limit)} of ${fmtUSD(limit)} budget`
-          : peak ? `${fmtPct(spent/peak)} of your busiest window` : 'first window on record'),
+        name, value: reset ? '0%' : `${Math.round(l.value)}%`, frac: reset ? 0 : l.value / 100,
+        warn: !reset && (l.value >= 80 || hit), pill: !reset && l.value >= 80 ? 'Near limit' : hit ? 'On pace to hit' : '',
+        foot: reset ? `Reset ${ago(l.resetsAt)}; no use logged since` : (l.resetsAt ? `Resets in ${fmtDur(l.resetsAt - now)}` : 'Reported by ' + l.toolLabel) + asOf,
+        forecast: hit ? `At this pace: full in ~${fmtDur(l.hitAt - now)}` : '',
       });
-      if (DATA.limits.weekly) {
-        const wk = sum(own.filter(r => r[T] >= now - 7*864e5), r => r[USD]), wl = DATA.limits.weekly;
-        rows.push({ name: `${t.label} · 7-day (est.)`, value: fmtUSD(wk), frac: Math.min(wk / wl, 1), warn: wk / wl >= 0.8, foot: `${fmtPct(wk/wl)} of ${fmtUSD(wl)} budget` });
-      }
+    } else if (l.label.startsWith('5-hour')) {
+      const active = l.resetsAt && l.resetsAt > now, spent = active ? l.value : 0;
+      const hit = active && l.hitAt && l.hitAt > now, frac = l.cap ? spent / l.cap : 0;
+      const budget = l.capKind === 'budget';
+      rows.push({
+        name, value: fmtUSD(spent), frac: Math.min(frac, 1),
+        warn: budget && (frac >= 0.8 || hit), pill: budget && frac >= 0.8 ? 'Near budget' : hit ? 'On pace to hit' : '',
+        foot: !active ? 'No active window; it starts with your next prompt'
+          : `Resets in ${fmtDur(l.resetsAt - now)} · ` + (budget ? `${fmtPct(frac)} of ${fmtUSD(l.cap)} budget`
+          : l.cap ? `${fmtPct(frac)} of your busiest window` : 'first window on record'),
+        forecast: hit ? `At this pace: budget reached in ~${fmtDur(l.hitAt - now)}` : '',
+      });
+    } else {
+      const frac = l.cap ? l.value / l.cap : 0;
+      rows.push({ name, value: fmtUSD(l.value), frac: Math.min(frac, 1), warn: frac >= 0.8, pill: frac >= 0.8 ? 'Near budget' : '', foot: `${fmtPct(frac)} of ${fmtUSD(l.cap)} budget`, forecast: '' });
     }
   }
   $('limits').innerHTML = rows.length ? rows.map(r => `
     <div class="lrow">
-      <div class="lhead"><span>${esc(r.name)}</span><span><b>${esc(r.value)}</b>${r.warn ? '<span class="pill">Near limit</span>' : ''}</span></div>
+      <div class="lhead"><span>${esc(r.name)}</span><span><b>${esc(r.value)}</b>${r.pill ? `<span class="pill">${esc(r.pill)}</span>` : ''}</span></div>
       <div class="bar${r.warn ? ' warn' : ''}"><i style="width:${(r.frac * 100).toFixed(1)}%"></i></div>
-      <div class="foot">${esc(r.foot)}</div>
-    </div>`).join('') : '<div class="foot" style="margin-top:8px">No limit data for this harness.</div>';
+      <div class="foot">${esc(r.foot)}${r.forecast ? ` · <span class="forecast">${esc(r.forecast)}</span>` : ''}</div>
+    </div>`).join('') : `<div class="foot" style="margin-top:8px">${SUMMARY ? 'No limit data for this harness.' : 'Loading…'}</div>`;
 }
 
 function computeBlocks(recs) {
@@ -542,6 +569,71 @@ function blocksChart(pool, from, now) {
   barChart($('blocks'), buckets, { height: 170, limit, tipExtra: x => `<div class="r"><span>Requests</span><b>${x.b.n}</b></div><div class="r"><span>Tokens in / out</span><b>${fmtTok(x.b.inp)} / ${fmtTok(x.b.out)}</b></div>` });
 }
 
+// Per-prompt cost: every response a prompt led to, including subagents.
+function prompts(recs) {
+  const by = new Map();
+  for (const r of recs) {
+    if (r[PR] < 0) continue;
+    let p = by.get(r[PR]);
+    if (!p) by.set(r[PR], p = { n: 0, usd: 0, inp: 0, out: 0, sub: 0, priced: true, models: new Set() });
+    p.n++; p.usd += r[USD]; p.inp += promptTok(r); p.out += r[OUT]; p.sub += r[SUB]; p.models.add(r[M]);
+    if (!r[PRICED]) p.priced = false;
+  }
+  const v = p => METRIC === 'usd' ? p.usd : p.inp + p.out;
+  const rows = [...by.entries()].sort(PSORT === 'latest' ? (a, b) => DATA.prompts[b[0]][0] - DATA.prompts[a[0]][0] : (a, b) => v(b[1]) - v(a[1])).slice(0, 12);
+  const costs = [...by.values()].map(p => p.usd).sort((a, b) => a - b);
+  const median = costs.length ? costs[Math.floor(costs.length / 2)] : 0;
+  $('prompts-note').textContent = by.size
+    ? `${by.size.toLocaleString()} prompts · median ${fmtUSD(median)} · avg ${fmtUSD(sum(costs, x => x) / costs.length)}. Includes every model call and subagent a prompt led to.`
+    : 'What each prompt cost, including every model call and subagent it led to';
+  $('prompts').innerHTML = rows.length ? `<table><thead><tr><th>When</th><th>Prompt</th><th class="num">Calls</th><th class="num">Tokens in / out</th><th class="num">Cost</th></tr></thead><tbody>` +
+    rows.map(([pi, p]) => {
+      const [t, text, ti, pj] = DATA.prompts[pi];
+      const label = text ?? (DATA.hidePrompts ? 'hidden' : 'no text (command or tool-started)');
+      const meta = `${DATA.tools[ti]?.label ?? ''} · ${DATA.projects[pj] ?? ''}`;
+      return `<tr><td class="muted" title="${esc(new Date(t).toLocaleString())}">${esc(new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</td>` +
+        `<td class="ptext" title="${esc((text ?? '') + '\n' + meta)}">${text ? esc(text) : `<span class="muted">${esc(label)}</span>`}<div class="muted" style="font-size:11px">${esc(meta)}${p.sub ? ` · ${p.sub} by subagents` : ''}</div></td>` +
+        `<td class="num">${p.n}</td><td class="num">${fmtTok(p.inp)} / ${fmtTok(p.out)}</td><td class="num"><b>${p.priced ? fmtUSD(p.usd) : '<span class="muted">–</span>'}</b></td></tr>`;
+    }).join('') + `</tbody></table>` : '<div class="empty">No prompts in this range</div>';
+}
+
+// Cache health: how much is read from cache, what writing it cost, and how much was written twice.
+function cache(recs) {
+  const price = r => DATA.prices[DATA.models[r[M]]];  // [input, output, cache read, 5m write, 1h write] per 1M
+  let pin = 0, cr = 0, saved = 0, writes = 0, again = { [CK_BREAK]: { usd: 0, n: 0 }, [CK_MISS]: { usd: 0, n: 0 } };
+  const where = new Map();
+  for (const r of recs) {
+    pin += promptTok(r); cr += r[CR];
+    const p = price(r);
+    if (!p) continue;
+    saved += r[CR] * (p[0] - p[2]) / 1e6;
+    const w = (r[CW5] * p[3] + r[CW1] * p[4]) / 1e6;
+    writes += w;
+    if (r[CK] === CK_BREAK || r[CK] === CK_MISS) {
+      again[r[CK]].usd += w; again[r[CK]].n++;
+      const k = r[S]; const e = where.get(k) || { usd: 0, n: 0, p: r[P], t: r[T], tool: r[TOOL] };
+      e.usd += w; e.n++; e.t = Math.max(e.t, r[T]); where.set(k, e);
+    }
+  }
+  if (!recs.length) { $('cache').innerHTML = '<div class="empty">No requests in this range</div>'; return; }
+  const hasWrites = recs.some(r => r[CW5] + r[CW1] > 0);
+  const stat = (label, v, foot) => `<div class="stat"><div class="label">${label}</div><div class="v">${v}</div><div class="foot">${foot}</div></div>`;
+  let html = '<div class="stats">' +
+    stat('Read from cache', pin ? fmtPct(cr / pin) : '–', `${fmtTok(cr)} of ${fmtTok(pin)} prompt tokens`) +
+    stat('Saved by caching', fmtUSD(saved), 'vs. sending it all as new input');
+  if (hasWrites) html +=
+    stat('Re-written after a pause', fmtUSD(again[CK_BREAK].usd), `${again[CK_BREAK].n} time${again[CK_BREAK].n === 1 ? '' : 's'}: the cache had expired`) +
+    stat('Re-written unexpectedly', fmtUSD(again[CK_MISS].usd), `${again[CK_MISS].n} time${again[CK_MISS].n === 1 ? '' : 's'} within the cache lifetime`);
+  html += '</div>';
+  const top = [...where.values()].sort((a, b) => b.usd - a.usd).slice(0, 4);
+  if (top.length) html += `<div class="tablewrap"><table><thead><tr><th>Most re-writing</th><th class="num">Times</th><th class="num">Cost</th></tr></thead><tbody>` +
+    top.map(e => `<tr><td class="trunc">${esc(DATA.projects[e.p])} <span class="muted">· ${esc(DATA.tools[e.tool]?.label ?? '')} · ${esc(ago(e.t))}</span></td><td class="num">${e.n}</td><td class="num">${fmtUSD(e.usd)}</td></tr>`).join('') + '</tbody></table></div>';
+  html += hasWrites
+    ? `<p class="tip-line">The cache lasts 5 minutes (1 hour for the 1-hour cache) after its last use. After a longer pause, the next message pays to write the whole conversation again. Re-writes within that time usually mean the start of the prompt changed (edited instructions, tools or files loaded early).</p>`
+    : `<p class="tip-line">This harness logs cache reads but not cache writes, so only the read share and savings are shown.</p>`;
+  $('cache').innerHTML = html;
+}
+
 function projects(recs) {
   const by = new Map();
   for (const r of recs) {
@@ -571,10 +663,11 @@ function footer() {
 // ---------- wiring ----------
 $('range').addEventListener('click', e => { const r = e.target.dataset?.r; if (!r) return; RANGE = r; save('range', r); render(); });
 $('metric').addEventListener('click', e => { const m = e.target.dataset?.m; if (!m) return; METRIC = m; save('metric', m); render(); });
+$('psort').addEventListener('click', e => { const p = e.target.dataset?.ps; if (!p) return; PSORT = p; save('psort', p); render(); });
 $('harness').addEventListener('click', e => { const h = e.target.dataset?.h; if (!h) return; HARNESS = h; save('harness', h); render(); });
 let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 120); });
 setInterval(poll, 3000);
-setInterval(() => { render(); status(); }, 30000);  // keep countdowns and "ago" labels fresh
+setInterval(async () => { await loadSummary(); render(); status(); }, 30000);  // keep countdowns, forecasts and "ago" labels fresh
 poll();
 </script>
 </body>

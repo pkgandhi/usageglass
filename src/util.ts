@@ -24,6 +24,30 @@ export function baseName(p: unknown): string | undefined {
   return parts[parts.length - 1] || undefined;
 }
 
+const MAX_PROMPT = 280;
+
+/**
+ * Human-typed prompt text from a message's content (string, or blocks with `text`), collapsed and
+ * truncated. Returns null for empty content and for harness-injected text that starts with "<"
+ * (slash commands, system reminders, environment context).
+ */
+export function promptText(content: unknown): string | null {
+  let s = "";
+  if (typeof content === "string") s = content;
+  else if (Array.isArray(content)) {
+    for (const b of content) {
+      const text = isObj(b) && (b.type === "text" || b.type === "input_text" || b.type === undefined) ? b.text : undefined;
+      if (typeof text === "string" && text.trim() && !text.trimStart().startsWith("<")) {
+        s = text;
+        break;
+      }
+    }
+  }
+  s = s.replace(/\s+/g, " ").trim();
+  if (!s || s.startsWith("<")) return null;
+  return s.length > MAX_PROMPT ? s.slice(0, MAX_PROMPT - 1) + "…" : s;
+}
+
 /** Expand ~, resolve, keep only existing directories, de-duplicate. */
 export function existingDirs(home: string, paths: string[]): string[] {
   const out: string[] = [];

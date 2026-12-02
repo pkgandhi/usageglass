@@ -19,6 +19,21 @@ const TOOLS: { id: string; weight: number; models: [string, number][] }[] = [
   { id: "gemini", weight: 0.12, models: [["gemini-2.5-pro", 1]] },
 ];
 
+const PROMPTS = [
+  "Add pagination to the list endpoint and update the tests",
+  "Why does the build fail on CI but not locally?",
+  "Refactor the auth middleware to use the new session store",
+  "Write a migration that backfills the created_at column",
+  "Fix the flaky retry test",
+  "Explain how the job scheduler picks the next task",
+  "Add a dark mode toggle to the settings page",
+  "Profile the import script; it got 3x slower this week",
+  "Rename the config options and keep the old names working",
+  "Review this diff for edge cases",
+  "Set up the release workflow for tagged builds",
+  "Summarize what changed since the last release",
+];
+
 function pick<T>(rand: () => number, items: [T, number][]): T {
   let r = rand() * items.reduce((s, [, w]) => s + w, 0);
   for (const [v, w] of items) if ((r -= w) <= 0) return v;
@@ -47,11 +62,22 @@ export function loadDemo(store: Store, now = Date.now()): void {
       const session = `demo-${++sessionNo}`;
       let context = 12_000 + Math.floor(rand() * 8_000);
       const turns = 5 + Math.floor(rand() * 35);
+      let prompt = "", promptLeft = 0, promptNo = 0, expired = false;
       for (let i = 0; i < turns && t <= now; i++) {
+        if (promptLeft-- <= 0) {
+          prompt = `${tool.id}:${session}:p${++promptNo}`;
+          promptLeft = Math.floor(rand() * 6);
+          store.prompt(tool.id, { id: prompt, t: t - 4000, text: PROMPTS[Math.floor(rand() * PROMPTS.length)]!, session, project });
+        }
         const fresh = 300 + Math.floor(rand() * 4_000);
         const out = 80 + Math.floor(rand() ** 2 * 6_000);
         const think = Math.floor(out * rand() * 0.5);
-        const first = i === 0;
+        const sub = tool.id === "claude" && rand() < 0.08;
+        // Claude: now and then the cache is lost (a long pause, or a changed prefix) and the
+        // whole context is written again.
+        const lost = tool.id === "claude" && i > 0 && !sub && (expired || rand() < 0.015);
+        expired = false;
+        const first = i === 0 || lost;
         store.emit(tool.id, {
           key: `${session}:${i}`,
           t,
@@ -60,17 +86,29 @@ export function loadDemo(store: Store, now = Date.now()): void {
           session,
           inp: tool.id === "claude" ? 3 : first ? context : fresh,
           cw5: 0,
-          cw1: tool.id === "claude" ? (first ? context : fresh + out) : 0,
+          cw1: tool.id === "claude" ? (first ? context + (i ? fresh : 0) : fresh + out) : 0,
           cr: first ? 0 : context,
           out,
           think,
-          sub: tool.id === "claude" && rand() < 0.08,
+          sub,
+          prompt,
+          thread: sub ? `${session}:agent` : undefined,
         });
         context += fresh + out;
         t += (20 + Math.floor(rand() * 160)) * 1000;
+        if (tool.id === "claude" && rand() < 0.03) {
+          t += 65 * 6e4; // a long break: the next turn finds the cache expired
+          expired = true;
+        }
       }
     }
   }
+  // An earlier reading in the same windows, so the dashboard can show the pace.
+  store.noteLimits("codex", now - 54 * 6e4, {
+    plan_type: "plus",
+    primary: { used_percent: 17, window_minutes: 300, resets_at: Math.floor((now + 2.2 * 36e5) / 1000) },
+    secondary: { used_percent: 15, window_minutes: 10080, resets_at: Math.floor((now + 3.4 * 864e5) / 1000) },
+  });
   store.noteLimits("codex", now - 4 * 6e4, {
     plan_type: "plus",
     primary: { used_percent: 42, window_minutes: 300, resets_at: Math.floor((now + 2.2 * 36e5) / 1000) },

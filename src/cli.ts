@@ -8,20 +8,26 @@ import { ADAPTERS } from "./adapters/index.js";
 import { loadDemo } from "./demo.js";
 import { loadPriceFile, Pricing } from "./pricing.js";
 import { DASHBOARD_HTML, VERSION } from "./generated/assets.js";
+import { desktopNotify, Notifier } from "./notify.js";
 import { createDashboardServer } from "./server.js";
+import { statusline } from "./statusline.js";
 import { Store } from "./store.js";
 
 const HELP = `usageglass ${VERSION}
 Local, live dashboard of your AI coding agent usage (Claude Code, Codex, Gemini CLI).
 Reads the session logs those tools already write; nothing leaves your machine.
 
-Usage: usageglass [options]
+Usage: usageglass [options]           Start the dashboard
+       usageglass statusline [options] Print one status line and exit (for Claude Code's statusLine)
 
 Options:
   -p, --port <n>           Port to serve on (default 8765; tries the next ones if busy)
       --interval <sec>     Seconds between log scans (default 2)
-      --block-limit <usd>  Your budget per 5-hour window, drawn on the charts
+      --block-limit <usd>  Your budget per 5-hour window: drawn on the charts, used for alerts
       --weekly-limit <usd> Your budget per rolling 7 days
+      --notify             Desktop notification at 80% and 95% of a limit or budget,
+                           and when you're on pace to hit one before it resets
+      --hide-prompts       Don't show prompt text in the dashboard (costs still shown)
       --prices <file>      Extra model prices (default: ${defaultPricesFile()})
       --demo               Show synthetic demo data instead of your logs
       --no-open            Don't open a browser tab
@@ -65,9 +71,9 @@ function openBrowser(url: string): void {
 }
 
 async function main(): Promise<void> {
-  let values;
+  let values, positionals: string[];
   try {
-    ({ values } = parseArgs({
+    ({ values, positionals } = parseArgs({
       options: {
         port: { type: "string", short: "p" },
         interval: { type: "string" },
@@ -75,18 +81,22 @@ async function main(): Promise<void> {
         "weekly-limit": { type: "string" },
         prices: { type: "string" },
         demo: { type: "boolean" },
+        notify: { type: "boolean" },
+        "hide-prompts": { type: "boolean" },
         "no-open": { type: "boolean" },
         version: { type: "boolean", short: "v" },
         help: { type: "boolean", short: "h" },
       },
       strict: true,
-      allowPositionals: false,
+      allowPositionals: true,
     }));
   } catch (e) {
     fail((e as Error).message);
   }
   if (values.help) return void process.stdout.write(HELP);
   if (values.version) return void console.log(VERSION);
+  const command = positionals[0];
+  if (positionals.length > 1 || (command !== undefined && command !== "statusline")) fail(`unknown command "${positionals.join(" ")}"`);
 
   const explicitPort = values.port !== undefined;
   const port = explicitPort ? positive("port", values.port)! : 8765;
@@ -104,6 +114,8 @@ async function main(): Promise<void> {
     fail((e as Error).message);
   }
 
+  if (command === "statusline") return runStatusline({ pricing, budgets, pricesFile, demo: !!values.demo });
+
   const demo = !!values.demo;
   const store = new Store({
     adapters: demo ? [] : ADAPTERS,
@@ -113,7 +125,15 @@ async function main(): Promise<void> {
     pricesFile,
     appVersion: VERSION,
     demo,
+    hidePrompts: !!values["hide-prompts"],
   });
+  const notifier = values.notify
+    ? new Notifier((a) => {
+        console.log(`[${new Date().toLocaleTimeString()}] ${a.title}. ${a.body}`);
+        desktopNotify(a);
+      })
+    : null;
+  const checkAlerts = () => notifier?.check(store.summary(), Date.now());
 
   const t0 = Date.now();
   if (demo) {
@@ -126,9 +146,16 @@ async function main(): Promise<void> {
     }
     console.log(`Indexed ${store.records.size.toLocaleString()} model responses in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     if (store.unpriced.size) console.log(`No price for: ${[...store.unpriced].sort().join(", ")} (add to ${pricesFile})`);
+    if (notifier) console.log("Notifications on: at 80% and 95% of a limit or budget, and when on pace to hit one.");
+    checkAlerts();
+    let lastCheck = Date.now();
     const timer = setInterval(() => {
       try {
-        store.scan();
+        // Re-check on new data, and at least every minute (forecasts and resets move with time).
+        if (store.scan() || Date.now() - lastCheck >= 60e3) {
+          lastCheck = Date.now();
+          checkAlerts();
+        }
       } catch (e) {
         console.error("scan error:", (e as Error).message);
       }
@@ -145,6 +172,52 @@ async function main(): Promise<void> {
   const stop = () => server.close(() => process.exit(0));
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
+}
+
+/** Only what the line needs: the last 8 days of logs (7-day window plus a 5-hour block). */
+const STATUS_SPAN = 8 * 864e5;
+
+async function runStatusline(o: { pricing: Pricing; budgets: { block: number | null; weekly: number | null }; pricesFile: string; demo: boolean }): Promise<void> {
+  const now = Date.now();
+  const stdin = await readStdin(250);
+  let session: string | null = null;
+  try {
+    // Claude Code passes JSON about the current session on stdin.
+    const j = JSON.parse(stdin) as { session_id?: unknown };
+    if (typeof j.session_id === "string" && j.session_id) session = `claude:${j.session_id}`;
+  } catch {
+    /* no or non-JSON input: show totals only */
+  }
+  const store = new Store({
+    adapters: o.demo ? [] : ADAPTERS, pricing: o.pricing, host: { home: homedir(), env: process.env },
+    budgets: o.budgets, pricesFile: o.pricesFile, appVersion: VERSION, demo: o.demo, since: now - STATUS_SPAN,
+  });
+  if (o.demo) loadDemo(store, now);
+  else store.scan();
+  let sessionUsd: number | null = null;
+  if (session) {
+    sessionUsd = 0;
+    for (const r of store.records.values()) if (r.session === session) sessionUsd += r.usd;
+  }
+  process.stdout.write(statusline({ summary: store.summary(now), now, sessionUsd }) + "\n");
+}
+
+/** Reads piped stdin, giving up after `ms` (and immediately if stdin is a terminal). */
+function readStdin(ms: number): Promise<string> {
+  if (process.stdin.isTTY) return Promise.resolve("");
+  return new Promise((resolve) => {
+    let data = "";
+    const done = () => {
+      clearTimeout(timer);
+      process.stdin.pause();
+      resolve(data);
+    };
+    const timer = setTimeout(done, ms);
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (c) => (data += c));
+    process.stdin.on("end", done);
+    process.stdin.on("error", done);
+  });
 }
 
 function listen(server: ReturnType<typeof createDashboardServer>, port: number, attempts: number): Promise<number> {

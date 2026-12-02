@@ -28,6 +28,8 @@ export function createDashboardServer(store: Store, dashboardHtml: string): Serv
     if (path === "/" || path === "/index.html") return send(200, html, "text/html; charset=utf-8");
     if (path === "/api/version") return send(200, JSON.stringify({ v: store.version }), "application/json");
     if (path === "/api/data") return send(200, store.json, "application/json");
+    // Time-dependent (today, countdowns, forecasts), so computed per request rather than cached.
+    if (path === "/api/summary") return send(200, JSON.stringify(store.summary()), "application/json");
     return send(404, "not found", "text/plain");
   });
   return server;
