@@ -12,6 +12,14 @@
     "dashboard",
     "llm"
   ],
+  "homepage": "https://github.com/pkgandhi/usageglass#readme",
+  "bugs": {
+    "url": "https://github.com/pkgandhi/usageglass/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pkgandhi/usageglass.git"
+  },
   "license": "MIT",
   "type": "module",
   "bin": {
